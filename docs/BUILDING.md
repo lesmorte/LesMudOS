@@ -873,7 +873,7 @@ A file that uses `Item.Fine` and the other names needs `// @use /std/item` (an i
 
 ## Light
 
-Every room has a light number: its `Light` (default 1, "lit") plus the light of every lit source in it (a torch carried in, a wall lantern, a Glow on someone there), clamped to -3..3. **1 or more is lit, 0 is dim, -1 or less is dark.** A lit room is as it ever was. Design and numbers: [specs/light.md](specs/light.md); measured balance: [BALANCE_LIGHT.md](BALANCE_LIGHT.md).
+Every room has a light number: its `Light` (default 1, "lit") plus the light of every lit source in it (a torch carried in, a wall lantern, a Glow on someone there), clamped to -3..3. **1 or more is lit, 0 is dim, -1 or less is dark.** A lit room is as it ever was. Design and numbers: `docs/specs/light.md` (in the game repository); measured balance: `docs/BALANCE_LIGHT.md` (in the game repository).
 
 - **A dim room**: `Light = LightDim;` (0). Players fight at -1 to hit (-2 with a bow), notice you 10 points less, and harvest and craft a little worse. The room says "It is dim here."
 - **A dark room**: `Light = LightDark;` (-1), and **give it `DarkDesc`** (what a player who cannot see feels or hears: a sentence about water, cold stone, the smell; no exits, no creatures, no items). In the dark a player sees no exits except the ways they know (the way they came in, and any they have used from the room), no creatures (they are "Someone" and "Something"), no items, cannot get, loot, read, craft, harvest, skin or shop, fights at -3 (-6 with a bow) against a creature that sees in the dark, and can still `kill something`. `LightBlack` (-2) exists but is for content that does not exist yet; `tests/lint_area.py` check 16 allows `Light` from -3 to 1 and an ERROR for a dark room with no `DarkDesc`, and warns about a shop in a room below 1 and a wall light in a `Wet` room.
@@ -887,7 +887,7 @@ Every room has a light number: its `Light` (default 1, "lit") plus the light of 
 
 ## Crafting
 
-The full reference, with every number and the launch recipes as data, is [CRAFTING.md](CRAFTING.md). The builder's part in brief:
+The full reference, with every number and the launch recipes as data, is `docs/CRAFTING.md` (in the game repository). The builder's part in brief:
 
 - **A material** is an item file (inherit `/std/material`: names, value, nothing else) and one line in a table under `/crafting`: `Material("honey", "/domains/hollow/obj/craft/honey", "sweetener")` (id, file, categories). Without the line it is not a material.
 - **A creature with a skin or blood** declares `public string Skin { get; set; } = "wolf";` and `public string Blood { get; set; } = "wolf";`, and its kind has a line in `/crafting/beasts.cs`: `Beast("wolf", "Wolf", 6, 4, 4)` (kind, name, skin value, blood value, difficulty). Skins and bloods are the generic `/std/skin` and `/std/blood`; no file per creature.

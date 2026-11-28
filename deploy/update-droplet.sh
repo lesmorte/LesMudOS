@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Updates a droplet set up by setup-droplet.sh to the latest commit: rebuilds the driver, installs the
-# mudlib, and starts the game again.
+# Updates a droplet set up by setup-droplet.sh from this repository (the engine with its demo world, or a game kept in the same
+# repository as the engine) to the latest commit: rebuilds the driver, installs the mudlib, and starts the game again.
+# A game kept in its own repository (docs/GAMES.md) has its own update script, which assembles the tree first; do not use this one there.
 #
 # Run as root on the droplet:   bash /opt/lesmudos/src/deploy/update-droplet.sh
 #

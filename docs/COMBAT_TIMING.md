@@ -1,6 +1,6 @@
 # Combat timing: implementation design
 
-The owner's brief is [specs/combat-timing.md](specs/combat-timing.md). It replaces the 2-second combat round with one event-driven clock that players and every kind of NPC obey identically. This document says how that is built in LesMudOS and in what order.
+The owner's brief is `docs/specs/combat-timing.md` (in the game repository). It replaces the 2-second combat round with one event-driven clock that players and every kind of NPC obey identically. This document says how that is built in LesMudOS and in what order.
 
 Status: pass 1 is implemented (driver efun `TimeMs`, `/std/living`, the Hollow content, `tests/timing_test.py`, the event-clock `tests/balance_sim.py`). Passes 2 to 5 are not. Section 7 lists where the implementation differs from the first design.
 
@@ -11,7 +11,7 @@ The brief is large. It is built in passes so that each one leaves the game playa
 | Pass | Contents | Status |
 |---|---|---|
 | 1 | The clock: Reaction Time, per-action Recovery, Preparation, the timing formula, equipment reaction modifiers, haste and slow, an action queue per combatant, creatures and the boss defined as action lists, consumables as actions, the area rebalanced and retested | Implemented |
-| 2 | Endurance; item-granted skills (Triple Thrust and the other examples); a `skills` list; critical, dodge and block rolls | Endurance, the `skills` list, the item-granted-skill mechanism and the three rolls are implemented by the class system (stage A, [CLASS_SYSTEM.md](CLASS_SYSTEM.md)); the Triple Thrust style examples are not |
+| 2 | Endurance; item-granted skills (Triple Thrust and the other examples); a `skills` list; critical, dodge and block rolls | Endurance, the `skills` list, the item-granted-skill mechanism and the three rolls are implemented by the class system (stage A, `docs/CLASS_SYSTEM.md` (in the game repository)); the Triple Thrust style examples are not |
 | 3 | Interrupts during Preparation (stun, knockdown, silence, fear, disarm) and status effects | Later |
 | 4 | Focus and spells | Focus, spells and the first interrupt (stagger, which cancels an action in its Preparation) are implemented by the class system; the rest of pass 3 stays later |
 | 5 | Item weight and encumbrance | Later |
@@ -190,7 +190,7 @@ Armor, levels, experience, death, corpses, lost property, loot, quests, shops, s
 
 ## 5a. What the class system added to the clock
 
-Skills and spells are ordinary actions on this clock (Preparation, Recovery, reaction modifier; a Endurance or Focus cost paid when the action begins). Level now matters on both sides of a hit: `d20 + Attack >= 10 + Armor + Defense`, with `Attack = round(attack rate x level) + bonuses` and `Defense = level - 1`. The defender's dodge is rolled first, a hit may be critical (x1.5), and a block halves the damage. Timed effects (haste and slow among them) carry the speed factor. Stagger interrupts an action in its Preparation (half its cost is lost, half its Recovery is still paid) or pushes a ready creature's next action back. See [CLASS_SYSTEM.md](CLASS_SYSTEM.md) and `tests/balance_sim.py`.
+Skills and spells are ordinary actions on this clock (Preparation, Recovery, reaction modifier; a Endurance or Focus cost paid when the action begins). Level now matters on both sides of a hit: `d20 + Attack >= 10 + Armor + Defense`, with `Attack = round(attack rate x level) + bonuses` and `Defense = level - 1`. The defender's dodge is rolled first, a hit may be critical (x1.5), and a block halves the damage. Timed effects (haste and slow among them) carry the speed factor. Stagger interrupts an action in its Preparation (half its cost is lost, half its Recovery is still paid) or pushes a ready creature's next action back. See `docs/CLASS_SYSTEM.md` (in the game repository) and `tests/balance_sim.py`.
 
 ## 6. Testing
 

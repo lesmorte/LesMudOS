@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the generic binding effects (docs/specs/bureaucrat.md section 7.3, 7.5): bars, melee restraints, wards, interrupts, a movement
+"""Tests for the generic binding effects (the binding effects of /std/living: a game's control skills use them): bars, melee restraints, wards, interrupts, a movement
 bar, the save-penalty mark, and the three bosses' summons that are spent only when they happen.
 
 Nothing in the game applies these yet, so a TEST-ONLY fixture skill (/domains/efxtest/fxskill, a real object in a trusted tree, as a class's skill

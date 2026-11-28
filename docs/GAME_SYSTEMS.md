@@ -1,6 +1,6 @@
 # Game systems design
 
-The sample mudlib so far has rooms, items and wizard tools, but no game. This document specifies the gameplay layer needed for the first real area, [Vincent's Hollow](areas/vincents-hollow.md): living things, combat, equipment, NPC dialogue, shops, quests, spawning and encounters.
+The sample mudlib so far has rooms, items and wizard tools, but no game. This document specifies the gameplay layer (the generic RPG library in `/std` and `/secure`) that was built for the first real area of the first game, Vincent's Hollow (`docs/areas/vincents-hollow.md` in the game repository): living things, combat, equipment, NPC dialogue, shops, quests, spawning and encounters.
 
 Everything here is mudlib code under `/std`. Driver changes are small and generic, and recorded in DRIVER_API.md (colour support added one more: `NotifyFail` texts now arrive through `CatchTell`, see section 14): a creature that calls `EnableCommands` in its constructor no longer changes `ThisPlayer()` for the object that cloned it.
 
@@ -114,7 +114,7 @@ Combat has no rounds. Each fighter has its own clock, described fully in [COMBAT
 - An action with a Preparation shows a wind-up line when it begins and takes effect Preparation x 2 seconds later (inside its delay, not added to it). If the target has died or left in between, the blow is wasted.
 - One call-out per fighter drives the clock. Heartbeats are used only for regeneration and idle NPC behaviour.
 - A player can queue one action (a potion, food) while recovering; it happens at the next ready moment in place of an attack. A newer command replaces it and `stop` clears it.
-- **To hit:** the defender's dodge is rolled first; then `d20 + attacker QueryAttack() + action bonus >= 10 + defender QueryArmor() + defender QueryDefense()`, where `QueryAttack() = round(attack rate x level) + QueryToHit()` and `QueryDefense() = level - 1`. A natural 20 always hits, a natural 1 always misses. A hit is critical with 5% (x1.5); a defender with a shield blocks 15% of hits (damage halved). See [CLASS_SYSTEM.md](CLASS_SYSTEM.md).
+- **To hit:** the defender's dodge is rolled first; then `d20 + attacker QueryAttack() + action bonus >= 10 + defender QueryArmor() + defender QueryDefense()`, where `QueryAttack() = round(attack rate x level) + QueryToHit()` and `QueryDefense() = level - 1`. A natural 20 always hits, a natural 1 always misses. A hit is critical with 5% (x1.5); a defender with a shield blocks 15% of hits (damage halved). See `docs/CLASS_SYSTEM.md` (in the game repository).
 - **Damage:** uniform in the action's damage range (times the action's multiplier), minimum 1.
 - Enemies that are no longer in the room are forgotten after 30 seconds, so walking away ends a fight, and a creature does not chase.
 - Messages: the attacker, the defender and bystanders each get a line, varying by damage (miss, scratch, hit, hard hit). One line per attack per observer.
@@ -162,28 +162,7 @@ On death: a death line for the room; experience at once, shared by the players w
 
 ### Creature numbers for the Hollow
 
-| Creature | Level | Vitality | Damage | To hit | Armor | XP | Gold | Base Reaction | Actions (Preparation / Recovery) |
-|---|---|---|---|---|---|---|---|---|---|
-| Large Rat | 1 | 12 | 1-2 | 0 | 0 | 8 | 0 | 2.0 | Bite 0 / 0.5; aggressive |
-| Giant Rat | 1 | 15 | 1-3 | 0 | 0 | 12 | 0 | 2.0 | Bite 0 / 0.5; aggressive |
-| Wandering Wolf | 2 | 26 | 2-4 | 1 | 1 | 25 | 0 | 2.0 | Bite 0 / 1.0; aggressive; encounter |
-| Goblin Scavenger | 2 | 13 | 1-3 | 2 | 1 | 22 | 2-8 | 1.5 | Quick Stab 0 / 0.5; fast but fragile |
-| Spore Bat | 2 | 9 | 1-2 | 1 | 3 | 20 | 0 | 1.5 | Swoop 0 / 0.5; evasive |
-| Goblin Guard | 2 | 26 | 2-4 | 0 | 2 | 32 | 4-12 | 3.5 | Hammer Blow 0 / 1.0; one carries the Rusty Key |
-| Giant Cave Toad | 3 | 66 | 2-4 | 0 | 0 | 50 | 0 | 4.5 | Tongue Lash 0 / 1.0; Crushing Leap 1.0 / 2.0 (x2 damage) as every third action |
-| Goblin Warrior | 3 | 28 | 2-4 | 0 | 2 | 42 | 5-14 | 3.0 | Slash 0 / 1.0 |
-| Goblin Minion | 2 | 20 | 2-4 | 0 | 1 | 15 | 0 | 2.5 | Stab 0 / 0.5; summoned by the boss only |
-| Goblin Elite Guard | 4 | 40 | 3-5 | 2 | 3 | 85 | 12-22 | 3.5 | Slash 0 / 1.0; Shield Bash 0.5 / 1.5 (x2) as every fourth action |
-| Goblin Overseer | 5 | 114 | 4-7 | 2 | 3 | 250 | 0 | 4.0 | See below |
-
-Goblin Overseer actions (delays in seconds are (4.0 + reaction mod + Recovery) x 2):
-
-- **Battle Cry** (0 / 0.5, 9 s): his first action in a fight. For the next 30 seconds his damage is +2.
-- **Axe Slash** (0 / 1.0, 10 s): the normal attack.
-- **Power Strike** (1.0 / 2.0, 12 s): double damage, announced 2 seconds before it lands; every third attack, in a fixed pattern (slash, slash, power).
-- **Summon Goblin Minion** (0.5 / 1.0, 10 s): his next action once his Vitality first falls to half or below. Once per life. The minion joins the fight but waits its own Reaction Time (5 s) before acting.
-
-These are the final numbers after the event-clock balance simulation (section 12). Compared with the 2-second-round version, Vitality is about 1.5 to 2.2 times higher and weapon damage about 3 times higher, because a player now strikes every 6 to 11 seconds instead of every 2. Every creature of the table has a mudlib file (the Guard Post keeps one plain Goblin Guard and one `goblin_guard_keyholder` that is identical except that its corpse always holds the Rusty Key). The Overseer is aggressive (it attacks anyone who enters its chamber). Gold from monsters is in the corpse. Creature names are capitalised (`Name = "Goblin Guard"`, used by `stat` and by shopkeepers and NPCs when they speak); what players read in fights and on corpses is the short description with its article ("a goblin guard", "the corpse of a goblin guard").
+Moved with the game: `docs/HOLLOWMERE_SYSTEMS.md` in the game repository.
 
 ## 7. Items
 
@@ -209,26 +188,7 @@ Every item carries instance state: a **quality** (0 Poor, 1 Common, 2 Fine, 3 Ex
 
 ### Equipment for the Hollow
 
-| Item | Type | Numbers | Value | Source |
-|---|---|---|---|---|
-| Rusty Sword | weapon | 9-14, reaction +0.5, Recovery 1.0 | 10 | Ironoak Arms |
-| Training Spear | weapon | 8-12, to hit +1, reaction +0.5, Recovery 1.0 | 8 | Ironoak Arms |
-| Iron Dagger | weapon | 6-9, to hit +1, Recovery 0.5 | 6 | Ironoak Arms |
-| Woodcutter Axe | weapon | 14-21, reaction +1.0, Recovery 1.5 | 18 | Ironoak Arms |
-| Small Shield | armor, shield | 1, reaction +0.5 | 12 | Ironoak Arms |
-| Fine Iron Longsword | weapon | 12-18, reaction +1.0, Recovery 1.0 | 60 | Ironoak Arms, rare |
-| Guild Initiate's Helm | armor, head | 1 | 15 | Reward, Clear the Cellar |
-| Goblin Overseer's Axe | weapon | 17-25, reaction +1.5, Recovery 1.5 | 70 | Boss corpse, always |
-| Leather Commander's Vest | armor, body | 3 | 60 | Boss, always |
-| Bag of Coins | coins | 60-100 | | Boss, always |
-| Overseer's Orders | quest item | readable | 0 | Boss, always |
-| Rusty Key | key | | 0 | The corpse of one of the two Goblin Guards, always |
-| Minor Healing Potion | consumable, drink | heals 20, Recovery 0.5 | 15 | Storage Chamber; merchant |
-| Magical Trinket | armor, trinket | max Vitality +5 | 40 | Hidden Cache, always |
-| Rare Enchanted Dagger | weapon | 7-11, to hit +2, Recovery 0.5 | 80 | Hidden Cache, 25% |
-| Random Gold | coins | 30-60 | | Hidden Cache, always |
-
-Any armour or weapon may also name the callings that can or cannot use it (`WornBy`, `NotWornBy`; BUILDING.md, "Restricting a piece by calling"): `wear` and `wield` refuse in words, `look`, a shop's `browse` and a warning before `buy` show it, and an advanced class counts as its calling. The Leather Jerkin is not worn by a Mage; the Scholar's Robe is worn by Mage and Priest only.
+Moved with the game: `docs/HOLLOWMERE_SYSTEMS.md` in the game repository.
 
 ## 8. Shops and services
 
@@ -249,9 +209,9 @@ Services use the same class with a different stock:
 
 ## 8a. Classes, skills and areas
 
-The five callings, their skills and traits, equipment categories and access, the level-scaled attack rule, the travel pass and the Vale Road are described in [CLASS_SYSTEM.md](CLASS_SYSTEM.md). Every living thing has Endurance and Focus. Weapons and armor have a `Category`. Rooms get their area and region names from an `area.cs` in their directory (`score` shows them). Creature numbers in the tables here are unchanged by the class system; `tests/balance_sim.py` shows how each archetype fares against them.
+The five callings, their skills and traits, equipment categories and access, the level-scaled attack rule, the travel pass and the Vale Road are described in `docs/CLASS_SYSTEM.md` (in the game repository). Every living thing has Endurance and Focus. Weapons and armor have a `Category`. Rooms get their area and region names from an `area.cs` in their directory (`score` shows them). Creature numbers in the tables here are unchanged by the class system; `tests/balance_sim.py` shows how each archetype fares against them.
 
-**Skill ranks** ([specs/skill-ranks.md](specs/skill-ranks.md); CLASS_SYSTEM.md section 13). Skills and spells do not improve with use. Each one with a command word has ranks (I, II, III ...), the rank a character may hold capped by level (rank r at level 5 x (r - 1)), bought with gold from a trainer of the calling: `ranks` at the trainer lists every offer with its price and each requirement's progress ("Goblins slain: 6 of 10"), `train SKILL` buys the next rank. Rank II is taught in Vincent's Hollow (Halbert Quill at the Hedge-Scholar's Loft for Mages, Sister Merewyn at the shrine for Priests, Wenna Farrow at the Strung Yew for Scouts, Brann Odell at the Practice Yard for Warriors and Adventurers); ranks III to V by the hallmasters of the Hall of Callings in Oakenfell. An offer may ask for deeds as well as gold (Arcane Bolt II: ten goblins slain); once met at the trainer the unlock is the character's for good. The counters the requirements read (kills by creature kind, killing blows by skill) are saved with the character; only `/secure/ranks` may change them, a rank or an unlock. `skills` shows the rank of each skill and the level of the next. The Priest's Minor Heal restores 20 / 38 / 60 Vitality at ranks I / II / III and cannot be cast again by the same caster for 15 seconds (`skills` shows the wait). The Scout has Aimed Shot (`aim`, bow only; 30 Endurance; hits hardest as the shot that starts the fight; a blow that lands while it is aimed spoils it; rank II from Wenna Farrow, III and above from Veyla; CLASS_SYSTEM.md section 14). The Adventurer has Double Strike (`double`, 35 Endurance; Triple and Quadruple Strike at III and IV) and the trait Jack of All Trades (crafting and gathering proficiency gained 25% faster).
+**Skill ranks** (`docs/specs/skill-ranks.md` (in the game repository); CLASS_SYSTEM.md section 13). Skills and spells do not improve with use. Each one with a command word has ranks (I, II, III ...), the rank a character may hold capped by level (rank r at level 5 x (r - 1)), bought with gold from a trainer of the calling: `ranks` at the trainer lists every offer with its price and each requirement's progress ("Goblins slain: 6 of 10"), `train SKILL` buys the next rank. Rank II is taught in Vincent's Hollow (Halbert Quill at the Hedge-Scholar's Loft for Mages, Sister Merewyn at the shrine for Priests, Wenna Farrow at the Strung Yew for Scouts, Brann Odell at the Practice Yard for Warriors and Adventurers); ranks III to V by the hallmasters of the Hall of Callings in Oakenfell. An offer may ask for deeds as well as gold (Arcane Bolt II: ten goblins slain); once met at the trainer the unlock is the character's for good. The counters the requirements read (kills by creature kind, killing blows by skill) are saved with the character; only `/secure/ranks` may change them, a rank or an unlock. `skills` shows the rank of each skill and the level of the next. The Priest's Minor Heal restores 20 / 38 / 60 Vitality at ranks I / II / III and cannot be cast again by the same caster for 15 seconds (`skills` shows the wait). The Scout has Aimed Shot (`aim`, bow only; 30 Endurance; hits hardest as the shot that starts the fight; a blow that lands while it is aimed spoils it; rank II from Wenna Farrow, III and above from Veyla; CLASS_SYSTEM.md section 14). The Adventurer has Double Strike (`double`, 35 Endurance; Triple and Quadruple Strike at III and IV) and the trait Jack of All Trades (crafting and gathering proficiency gained 25% faster).
 
 ## 9. The player character
 
@@ -260,7 +220,7 @@ The five callings, their skills and traits, equipment categories and access, the
 Saved with the player: level, experience, Vitality, gold, quest states, a save record (path and state, section 7) for each carried item and which are equipped, and the logout room.
 
 - **New character:** chooses one of five callings after the password (Warrior, Scout, Priest, Mage, Adventurer); level 1, the calling's Vitality, gold, resources and starting kit (CLASS_SYSTEM.md section 7); unarmed 1-3.
-- **Experience to reach level n**, times the experience modifier of the character's classes: 100, 300, 600 and 1000 for levels 2 to 5 (50 x n x (n - 1)); 5,400, 12,000, 21,700, 34,100 and 49,300 for levels 6 to 10 (the corridor pace model, [CORRIDOR_BALANCE.md](CORRIDOR_BALANCE.md) section 4); and 49,300 x (n / 10)^3 above level 10. **The curve beyond level 10 is provisional**: it only continues the last step smoothly and is to be re-fitted when there is content for those levels. The level cap is 100.
+- **Experience to reach level n**, times the experience modifier of the character's classes: 100, 300, 600 and 1000 for levels 2 to 5 (50 x n x (n - 1)); 5,400, 12,000, 21,700, 34,100 and 49,300 for levels 6 to 10 (the corridor pace model, `docs/CORRIDOR_BALANCE.md` (in the game repository) section 4); and 49,300 x (n / 10)^3 above level 10. **The curve beyond level 10 is provisional**: it only continues the last step smoothly and is to be re-fitted when there is content for those levels. The level cap is 100.
 - **Each level:** +8 max Vitality, and full heal on levelling. (Attack grows by the class's attack rate per level and Defense by 1.)
 - **Regeneration:** 1 Vitality every 10 seconds out of combat; 3 in a safe room.
 - **Resting** (`rest` or `sit`, `stand`; the rule is `docs/specs/rest.md`): a seated character recovers Vitality, Endurance and Focus **RestFactor** (5) times as fast, on top of the safe room and every trait. `RestFactor` and `RestSurprise` (2) are two named constants at the top of `std/adventurer.cs`, the only place the numbers live. It is refused in a fight. It ends when the character stands, moves, attacks or uses a skill, picks up, drops, wields, wears or removes something, crafts or gathers, buys or sells, or is attacked; looking, `score`, `inventory` and talking do not end it. A creature that attacks a seated character gets in first: the character scrambles up and its first action waits `RestSurprise` seconds more than the usual Reaction Time. The room lists "X is resting here."; "You are fully rested." is said once; the state is never saved; resting does not reset the idle timer; creatures and NPCs never rest. Rooms refill exactly as before, whether someone is resting in them or not. The state is private to the character: the only public doors are `QueryResting()` (a question) and `RestDisturbed(verb)`, which a shop or a find calls for the character's own `buy`, `sell`, `get`, `take` or `loot` and which does nothing for any other caller or verb; and `AddEnemy` now accepts only a creature making itself the enemy (so no other object can start a fight for it). The prompt token `{rest}` shows "(resting) ".
@@ -337,7 +297,7 @@ A find is treasure in a hidden place. It replaces coins placed with `AddSpawn`, 
 
 ## 9a. Crafting and gathering
 
-Built as C1 of the corridor and crafting plan; the full design, every number with its file, the data formats and the launch recipes as data are in [CRAFTING.md](CRAFTING.md).
+Built as C1 of the corridor and crafting plan; the full design, every number with its file, the data formats and the launch recipes as data are in `docs/CRAFTING.md` (in the game repository).
 
 - **The daemon** `/secure/crafting` (blueprint only, preloaded) reads data tables under `/crafting` and recipe files under `/recipes`, found by listing (the master grants it `get-dir` on those two trees only) and checked again every five seconds. It indexes recipes for the matcher, refuses clashes at load and logs them, and runs every crafting command for the player body, which binds the verbs (`skin`, `bleed`, `harvest`, `craft`, `combine`, `recipes`, `recipe`, `proficiencies`, `apply`) in a self-contained block of `/std/adventurer`.
 - **Proficiencies** (Skinning, Bleeding, Harvesting, Cooking, Herbalism, Tanning, Tinkering; more are one data line each) are saved on the character in tenths (`craftProficiencies`), with the known recipes (`craftRecipes`, id to "taught" or "discovered"). Only the daemon may change them. A successful piece of work rolls a chance at one whole point; the chance climbs a ladder (20, 25, 50, 75, 100 percent, each rung used 1 + skill / 20 times) and the character's place on it is saved beside the proficiency (`craftLadder`), never shown, and readable and settable by the daemon alone (docs/CRAFTING.md, Growth).
@@ -367,32 +327,7 @@ Kills count only if they happened while the quest was active or before it was ac
 
 ## 11. Area notes that the brief leaves open
 
-- The Traveling Merchant is a fixed NPC in the Village Square and also a possible encounter on the North Road, as the brief lists him in both. They are two separate merchants; nothing coordinates them.
-- North Road has an exit north in prose only, and the brief's exit list names only south. `north` is not listed among the obvious exits, but typing it gives a message that the wilderness road is not yet open.
-- Tavern Cellar: the brief asks for 2-3 Large Rats; spawn 3.
-- Guard Post: of the two Goblin Guards, one is a variant that always drops the Rusty Key.
-- Hidden Cache: the north exit of the Mushroom Cavern is locked with the Rusty Key. Its loot is placed at creation and is not restocked by reset; it returns only when the driver restarts.
-- Storage Chamber's potion is restocked by reset.
-- Guest Rooms: safe, logout room.
-- The village rooms are safe except the North Road (the wolf) and the Tavern Cellar.
-- Dungeon rooms get a short name from their heading in the brief ("Collapsed Passage").
-- The brief's descriptions are used word for word as each room's long description. Builders add details (things to look at), ambient emotes and extra NPC chat in keeping with them, but do not replace or contradict the given text. Dialogue quoted in the brief is used word for word as the NPC's first lines.
-
-### Differences from the first design
-
-- Extra room helpers: `BlockExit`, `MoveThrough`, `CanUseExit`, `LongFor(viewer)`, `Stat()`; `AddReadable` has an optional third argument.
-- `Npc`'s constructor calls `EnableCommands`; a builder does not. The driver change that makes this safe is in DRIVER_API.md.
-- Rowan offers the second quest automatically when the first is completed, and `report` also completes a quest that is finished but was never accepted. The quest log shows the title that the quest giver passed to `SetQuest(id, state, title)` ("Clear the Cellar", "Recover the Overseer's Orders"); without a title the id is made readable.
-- Spawned creatures get an `OnReset` hook (used by the shopkeeper's rare stock).
-- The `update` command rebuilds only interactive occupants of the room, so NPCs are not duplicated.
-- Monsters do not regenerate. The Overseer is aggressive. The Traveling Merchant is built.
-- There are no rounds, so there is no acting order: every fighter has its own ready time. `kill <name>` picks the first match in the room, in the order the room lists things; if the player is already fighting, `kill <other>` turns on the other (it is attacked first from then on). There is no numbering (`kill 2.goblin`).
-- Combat details: one action per ready time; fleeing is not an action. While fighting, `get`, `loot` and ordinary movement are refused with a pointer to `flee`.
-- **Shared experience.** The damage each player deals to a creature is recorded, capped at the Vitality actually lost. Eligible players are those with recorded damage who are alive, in the room and not idle. `Living.KillingBlowPercent` (10%) goes to the player who struck the killing blow if that player is eligible and dealt at least `KillingBlowFairPercent`/N (85%/N) of the eligible damage, N being the number of eligible players; otherwise everything is split by damage. The rest is split by damage. Shares are rounded down, minimum 1. A lone killer gets 100%. All eligible players get `NotifyKill` and may loot the corpse during its lock; the Chronicle report names the killing-blow player as actor and all of them as participants (wizards are left out of history). A killing blow by a non-player gives no bonus.
-- **Numbered targets.** Every command that picks a thing by name accepts a number: `rat 2`, `2.rat`, `second rat` (first to tenth). Implemented once in `NameIndex` (API assembly), used by `Kernel.Present` and by `MudObject.SplitOrdinal` in the mudlib.
-- **Lists.** `inventory` prints a heading and one item per line; identical items collapse to `a minor healing potion (x2)`; worn and wielded items are listed apart. Lists inside sentences (shop sale, corpse contents, floor) use the same form.
-- **Idle and timeout.** Driver settings `--idle-minutes` / `LESMUDOS_IDLE_MINUTES` (default 5) and `--timeout-minutes` / `LESMUDOS_TIMEOUT_MINUTES` (default 10). An idle player is marked in `who` and earns no experience. Two minutes before the timeout (or half of it, if shorter) a warning is printed; at the timeout the character is saved and disconnected as with `quit`. Wizards are exempt from the disconnect. Empty lines and telnet NOP do not count as activity.
-- Corpses and the lost-property store were added after the first design (section 9).
+Moved with the game: `docs/HOLLOWMERE_SYSTEMS.md` in the game repository.
 
 ## 12. Testing
 
@@ -413,24 +348,7 @@ Kills count only if they happened while the quest was active or before it was ac
 
 ## 13. What was verified by play
 
-The area was played from a fresh level 1 character, solo, with village gear only. Two consecutive clean runs (294 checks each): 9.0 and 12.4 minutes, one deliberate death each, final level 5, no wizard help. The Overseer's door was reached at level 4 after 8.0 and 7.3 minutes and the boss took 2 to 3 engagements with 2 retreats. Natural deaths: none in the recorded runs.
-
-Bugs and clumsy points that only play showed (fixed):
-
-- `BlockExit` did not work: typing `north` on the North Road answered "What?" because the blocked direction was never bound as a command. It now gives the room's refusal text and is not listed among the exits.
-- Creatures and some items had lower-case names ("giant rat"), which read badly in combat, corpse and death messages next to capitalised NPC names. Names are now capitalised ("Giant Rat", "Village Guard", "Traveling Merchant"); ids stay lower case.
-- Quest log titles came out as readable ids ("Overseers orders"). `SetQuest` takes an optional title and the log shows "Clear the Cellar" and "Recover the Overseer's Orders".
-- Harland's changed thanks line after the first quest was missing; `AddChatAfterQuest` adds it.
-- The guard's stockade topic named the wrong place.
-- `kill <name>` during a fight was ignored; it now turns on the named enemy.
-
-Behaviour that was examined and left as it is:
-
-- Targeting is by first match with no numbering. A Village Guard and a Goblin Guard (and a Large Rat and a Giant Rat) are never in the same room, so `kill guard` and `kill rat` are unambiguous in this area. In a room with two Goblin Warriors the first listed is attacked, and `kill goblin` while fighting turns to the next.
-- Late text after a prompt is not an ordering bug: a command's own output is always queued before its "> ". What arrives afterwards is asynchronous by design (NPC emotes, ambushes, combat actions, other players' actions). See DESIGN.md section 7.
-- The balance simulation matches the code once the minion's timing and the level-up heal mid-fight were corrected in the script. It predicts a Level 4-5 player with a longsword and two potions beats the Overseer 57-78% of the time; the real runs agree (two to three engagements). No numbers in the area were changed.
-
-Not verified: the Traveling Merchant's North Road appearance and the wolf are random and seen only by chance in some runs; the rare longsword is a 30% roll; recovery after a natural death was only tested through the deliberate death.
+Moved with the game: `docs/HOLLOWMERE_SYSTEMS.md` in the game repository.
 
 ## 14. Colour and command highlighting
 
@@ -446,7 +364,7 @@ The point of the feature: wherever the game says what the player can type, that 
 
 **Raw output.** `cat` and the line editor's `p` show file text exactly as stored. They send through the private `WriteRaw` of `/std/player`, which sets a private flag around the `Write` so that `CatchTell` passes the text on unrendered; nothing outside the player body can set it. Everything else, including `list`, whose names are escaped, is rendered.
 
-**Text typed by players.** A player must not be able to colour their own speech or put tags in front of others. Every piece of player input that is shown or stored is passed through `Thing.Esc`, which turns `{` into `{{`, before it enters game text; the renderer shows `{{` as `{`, so the text appears as typed. This is done for `say` (to the speaker and to the room), `title` (escaped wherever `Short()` or `Long()` show it, so an old save is covered too), `look at X` and `read X` failures, `get X from corpse`, the shop's "does not sell 'X'", and for every wizard message that repeats a typed path, file name or player name (`cd`, `list`, `cat`, `mkdir`, `copy`, `move`, `rename`, `delete`, `rmdir`, `edit`, `update`, `clone`, `promote`, `goto`) and the driver's exception messages they show. The talk/ask commands echo nothing the player typed (NPC and topic names come from the builders). Raw ESC bytes cannot be typed at all: the telnet reader drops every byte below 32 except tab (`TelnetServer.ReadLinesAsync`), so a player cannot send `ESC[31m`; the test types one and sees `[31m` arrive as plain characters.
+**Text typed by players.** A player must not be able to colour their own speech or put tags in front of others. Every piece of player input that is shown or stored is passed through `Thing.Esc`, which turns `{` into `{{`, before it enters game text; the renderer shows `{{` as `{`, so the text appears as typed. This is done for `say` (to the speaker and to the room), `title` (escaped wherever `Short()` or `Long()` show it, so an old save is covered too), `look at X` and `read X` failures, `get X from corpse`, the shop's "does not sell 'X'", and for every wizard message that repeats a typed path, file name or player name (`cd`, `list`, `cat`, `mkdir`, `copy`, `move`, `rename`, `delete`, `rmdir`, `edit`, `update`, `clone`, `promote`, `goto`) and the driver's exception messages they show. The talk/ask commands echo nothing the player typed (NPC and topic names come from the builders). Raw ESC bytes cannot be typed at all: the telnet reader drops every byte below 32 except tab (`TelnetServer.ReadLinesAsync`), so a player cannot send `ESC31m`; the test types one and sees `[31m` arrive as plain characters.
 
 **Driver change.** `Kernel.Command` used to write the `NotifyFail` message straight to the connection. It now calls `TellObject` on the player, so it reaches `CatchTell` like all other text. The prompt and the driver's `***` error lines still go straight to the connection and are never rendered, so they show tags as typed.
 
@@ -454,7 +372,7 @@ The point of the feature: wherever the game says what the player can type, that 
 
 ## 15. Communication
 
-Design: [specs/communication.md](specs/communication.md). The commands are run by two daemons, `/secure/comm` (say, tell, reply, whisper, shout, and the cleaning of text) and `/secure/channels` (channels). The player body binds the verbs and keeps what the character chose; all the player-body code is in one region at the end of `/std/player`.
+Design: `docs/specs/communication.md` (in the game repository). The commands are run by two daemons, `/secure/comm` (say, tell, reply, whisper, shout, and the cleaning of text) and `/secure/channels` (channels). The player body binds the verbs and keeps what the character chose; all the player-body code is in one region at the end of `/std/player`.
 
 | Command | What it does |
 |---|---|

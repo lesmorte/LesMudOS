@@ -153,7 +153,7 @@ Messages are not newline-terminated for you; include `\n`. While restricted code
 
 ### GMCP
 
-GMCP (Generic MUD Communication Protocol, telnet option 201) carries structured data to clients that ask for it, such as Mudlet's map. The driver speaks the protocol; the mudlib decides what is sent (`/secure/gmcp`, see GAME_SYSTEMS.md and [MUDLET.md](MUDLET.md)).
+GMCP (Generic MUD Communication Protocol, telnet option 201) carries structured data to clients that ask for it, such as Mudlet's map. The driver speaks the protocol; the mudlib decides what is sent (`/secure/gmcp`, see GAME_SYSTEMS.md and `docs/MUDLET.md` (in the game repository)).
 
 | Efun | Description |
 |---|---|

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Sets up a fresh Ubuntu 24.04 droplet to run Legends of Hollowmere on the LesMudOS driver.
+# Sets up a fresh Ubuntu 24.04 droplet to run a LesMudOS game, and installs a new version on one already set up.
 #
-# Run as root on the droplet:
-#     curl -fsSL https://raw.githubusercontent.com/lesmorte/LesMudOS/main/deploy/setup-droplet.sh -o setup-droplet.sh
-#     less setup-droplet.sh          # read it first
-#     bash setup-droplet.sh
+# Two ways to use it:
+#   * the engine with its demo world, from this repository (REPO_URL, BRANCH):
+#         curl -fsSL https://raw.githubusercontent.com/lesmorte/LesMudOS/main/deploy/setup-droplet.sh -o setup-droplet.sh
+#         less setup-droplet.sh          # read it first
+#         bash setup-droplet.sh
+#   * a game kept in its own repository (docs/GAMES.md): the game's deploy script assembles the engine and the game into one tree
+#     and runs this script from that tree with SOURCE_TREE=<the tree> (nothing is cloned then) and GAME_NAME=<its name>.
 #
 # It is safe to run again: every step checks what is already there.
 # What it does, and why, is explained in docs/DEPLOY.md.
@@ -12,6 +15,8 @@
 set -euo pipefail
 
 # ---- Settings (override by exporting before you run the script) ----
+GAME_NAME="${GAME_NAME:-LesMudOS demo world}"   # in the service's description, the firewall rule and the messages
+SOURCE_TREE="${SOURCE_TREE:-}"           # an assembled game tree to build and install; empty: clone REPO_URL into $APP_DIR/src
 REPO_URL="${REPO_URL:-https://github.com/lesmorte/LesMudOS.git}"
 BRANCH="${BRANCH:-main}"
 GAME_PORT="${GAME_PORT:-4000}"            # the telnet port players connect to
@@ -25,7 +30,7 @@ MUDLIB_WRITABLE="${MUDLIB_WRITABLE:-wiz}"
 SWAP_MB="${SWAP_MB:-1024}"                # swap file size; 0 for none
 BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 
-SRC_DIR="$APP_DIR/src"
+SRC_DIR="${SOURCE_TREE:-$APP_DIR/src}"
 BIN_DIR="$APP_DIR/bin"
 MUDLIB_DIR="$APP_DIR/mudlib"
 SAVE_DIR="$APP_DIR/save"
@@ -81,7 +86,11 @@ fi
 mkdir -p "$APP_DIR" "$BIN_DIR" "$MUDLIB_DIR" "$SAVE_DIR" "$BACKUP_DIR"
 
 # ---- 5. Source ----
-if [ -d "$SRC_DIR/.git" ]; then
+if [ -n "$SOURCE_TREE" ]; then
+    [ -d "$SOURCE_TREE/src/LesMudOS.Driver" ] && [ -d "$SOURCE_TREE/mudlib" ] || { echo "SOURCE_TREE=$SOURCE_TREE is not a game tree (no src/ and mudlib/)." >&2; exit 1; }
+    say "Installing the tree $SOURCE_TREE"
+    [ -f "$SOURCE_TREE/.assembled" ] && sed 's/^/    /' "$SOURCE_TREE/.assembled"
+elif [ -d "$SRC_DIR/.git" ]; then
     say "Updating the source in $SRC_DIR"
     git -C "$SRC_DIR" fetch --quiet origin "$BRANCH"
     git -C "$SRC_DIR" checkout --quiet "$BRANCH"
@@ -90,7 +99,7 @@ else
     say "Cloning $REPO_URL"
     git clone --quiet --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
 fi
-echo "Source is at commit $(git -C "$SRC_DIR" rev-parse --short HEAD)"
+[ -n "$SOURCE_TREE" ] || echo "Source is at commit $(git -C "$SRC_DIR" rev-parse --short HEAD)"
 
 # ---- 6. Build ----
 say "Building the driver (this takes a few minutes on a small droplet)"
@@ -104,7 +113,7 @@ mv "$BIN_DIR.new" "$BIN_DIR"
 rm -rf "$BIN_DIR.old"
 
 # ---- 7. Mudlib ----
-# The repository is the source of truth for the world. Wizards' home directories (wiz/) live only on the
+# The source (the repository, or the assembled tree) is the source of truth for the world. Wizards' home directories (wiz/) live only on the
 # server, so they are never overwritten or deleted here. Build output (bin/, obj/ at the top) is not copied.
 say "Installing the mudlib"
 rsync -a --delete \
@@ -165,7 +174,7 @@ chmod 600 "$ENV_FILE"
 say "Installing the systemd service"
 cat > "$UNIT_FILE" <<UNIT
 [Unit]
-Description=Legends of Hollowmere (LesMudOS game driver)
+Description=$GAME_NAME (LesMudOS game driver)
 After=network-online.target
 Wants=network-online.target
 
@@ -207,7 +216,7 @@ systemctl enable --quiet lesmudos
 # ---- 11. Firewall and brute-force protection ----
 say "Configuring the firewall"
 ufw allow OpenSSH >/dev/null
-ufw allow "$GAME_PORT/tcp" comment 'Legends of Hollowmere' >/dev/null
+ufw allow "$GAME_PORT/tcp" comment "$GAME_NAME" >/dev/null
 ufw --force enable >/dev/null
 systemctl enable --quiet --now fail2ban
 # Security updates install themselves.
