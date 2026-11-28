@@ -1,46 +1,24 @@
 # What is licensed how
 
-This repository holds two things with different terms.
+Everything in this repository is the LesMudOS engine and is under the MIT license: see [LICENSE](LICENSE). Use it, change it, ship it, sell it; keep the copyright notice.
 
-| | The engine (LesMudOS) | The game (Legends of Hollowmere) |
-|---|---|---|
-| Terms | MIT: see [LICENSE](LICENSE) | All rights reserved: see [LICENSE-GAME.md](LICENSE-GAME.md) |
-| In short | Use it, change it, ship it, sell it. Keep the copyright notice. | Read it. Do not reuse it or run a public copy. |
-
-## The engine
+That covers:
 
 - `src/` : the driver and its API
-- `mudlib/std/` : the standard objects (rooms, items, living things, players, and so on)
-- `mudlib/secure/` : the master object, login and the daemons
-- `mudlib/domains/town/` : the demonstration area
-- `mudlib/wiz/README.md`
-- `mudlib/Mudlib.csproj`, `LesMudOS.sln` and other build files
+- `mudlib/std/`, `mudlib/secure/`, `mudlib/channels/` : the standard library (rooms, items, living things, players, combat, callings and ranks, quests, crafting, light, search, sneaking, factions, renown, the Chronicle, communication, the wizard sandbox, the login and the daemons), including its game rules: they are a generic RPG library
+- the demo world: `mudlib/domains/town/`, `mudlib/world/`, `mudlib/classes/`, `mudlib/skills/` (listed in `DEMO_WORLD`)
+- `mudlib/wiz/README.md`, `mudlib/Mudlib.csproj`, `LesMudOS.sln` and the other build files
 - `tests/` and `deploy/`
-- `docs/DESIGN.md`, `docs/DRIVER_API.md`, `docs/BUILDING.md`, `docs/GAME_SYSTEMS.md`, `docs/COMBAT_TIMING.md`, `docs/SANDBOX.md`, `docs/DEPLOY.md`, `docs/CHRONICLE_IMPL.md`
-- `README.md`
+- `docs/` and `README.md`
 
-## The game
+## Games built on the engine
 
-- `mudlib/domains/` except `mudlib/domains/town/` : the world (Vincent's Hollow, Greenvale, Oakenfell, the road between them, and everything added later)
-- `mudlib/classes/` and `mudlib/skills/` : the callings, classes, skills, spells and traits
-- `mudlib/events/` and `mudlib/factions/` : the event catalogue and the factions
-- `docs/specs/` and `docs/areas/` : the design briefs, area plans and lore
-- `web/` : the public website (its code, copy, illustrations, news and fixtures)
-- `docs/WEBSITE.md`, `docs/specs/website.md`
-- `docs/WORLD.md`, `docs/CLASS_SYSTEM.md`, `docs/CHRONICLE.md`, `docs/FACTIONS.md`, `docs/PLAN-corridor-crafting.md`, `docs/CORRIDOR_BALANCE.md`
-
-## Where the line falls
-
-The engine's standard objects contain rules that the game uses (combat timing, quality, the event pipeline). Those rules are part of the engine and are MIT. The content that fills them (which classes exist, what a faction is called, what a room says) is the game.
-
-A file not listed here follows its directory. A new top-level directory is the engine's unless this file says otherwise.
+A game kept in its own repository and assembled onto the engine (docs/GAMES.md) has its own terms, and its files are not part of this repository. Legends of Hollowmere, the first, is all rights reserved and kept in a private repository; until 28 November 2026 its world, classes, factions, design documents, website and tests were in this repository under the terms of its own LICENSE-GAME.md, and the history of this repository still holds them under those terms: the MIT license above does not apply to them.
 
 ## Contributions
 
-By contributing to this repository you agree that your contribution is licensed under the terms that apply to the part you changed: MIT for the engine, and for the game an assignment of your contribution's rights to the copyright holder, so that the game stays under one owner.
+By contributing to this repository you agree that your contribution is licensed under the MIT license.
 
 ## Third-party components
-
-The website (`web/`) uses ASP.NET Core and Markdig (BSD-2-Clause), and its headings are set in IM Fell English by Igino Marini under the SIL Open Font License 1.1 (the licence is in `web/LesMudOS.Web/wwwroot/fonts/`).
 
 The driver uses the .NET runtime and the Roslyn compiler (`Microsoft.CodeAnalysis.CSharp`), both under the MIT license, from Microsoft and the .NET Foundation.
