@@ -8,7 +8,13 @@
 /// </summary>
 public abstract class Adventurer : QuestJournal
 {
-    private const string RespawnRoom = "/domains/hollow/village/guest_rooms";
+    /// <summary>The world's newcomer texts (docs/GAMES.md), or null if the world has none or it does not load.</summary>
+    public ObjectRef? Guidepost()
+    {
+        var path = WorldConfig().Call<string>("QueryGuidepost") ?? "";
+        if (path == "") return null;
+        try { return LoadObject(path); } catch (MudRuntimeException) { return null; }
+    }
     private const string Registry = "/secure/classes";
     // The levelling constants, all in one place. Experience to reach a level is in the table and the power law of ExperienceFor.
     private const int MaxLevel = 100;
@@ -414,7 +420,7 @@ public abstract class Adventurer : QuestJournal
         }
     }
 
-    /// <summary>A class gives some skills at a level (docs/specs/bureaucrat.md section 7.1): work out what the classes give now and tell the player of any new skill.</summary>
+    /// <summary>A class gives some skills at a level: work out what the classes give now and tell the player of any new skill.</summary>
     private void LearnClassSkills()
     {
         var before = classSkills.ToList();
@@ -1127,7 +1133,7 @@ public abstract class Adventurer : QuestJournal
         }
         if (coins > 0) Gold += coins;
         if (returned == 0 && coins == 0) return;
-        Tell("Harland, the innkeeper of the Hollowman's Rest, hands you a bundle: he kept your belongings safe while the village was in turmoil.\n");
+        Tell(WorldConfig().Call<string>("QueryLostPropertyText") ?? "");
         if (returned > 0) Tell($"You recover {(returned == 1 ? "an item" : returned + " items")}{(coins > 0 ? $" and {coins} gold" : "")}.\n");
         else Tell($"You recover {coins} gold.\n");
         PersistNow();
@@ -1515,9 +1521,9 @@ public abstract class Adventurer : QuestJournal
             ResetCombat(); // a pending attack or potion must not fire after the death
             Vitality = QueryMaxVitality();
             FillResources();
-            MoveObject(LoadObject(RespawnRoom));
+            MoveObject(LoadObject(WorldConfig().Call<string>("QueryRespawnRoom") ?? "/std/void"));
             TellRoom(Environment()!, $"{Name} appears, looking battered.\n", Self);
-            Tell($"You wake in the Guest Rooms, bruised but alive. The healer's fee costs you {lost} gold.\n");
+            Tell((WorldConfig().Call<string>("QueryRespawnText") ?? "").Replace("{lost}", lost.ToString()));
             PersistNow();
             Look();
         }
@@ -2430,7 +2436,7 @@ public abstract class Adventurer : QuestJournal
     {
         var active = quests.Where(q => q.Value == 1).Select(q => QuestTitle(q.Key)).ToList();
         var done = quests.Where(q => q.Value == 2).Select(q => QuestTitle(q.Key)).ToList();
-        if (active.Count == 0 && done.Count == 0) return "You have no quests.\n" + (QueryNeedsGuild() ? LoadObject("/secure/guidepost").Call<string>("Hint") : "");
+        if (active.Count == 0 && done.Count == 0) return "You have no quests.\n" + (QueryNeedsGuild() ? (Guidepost() is { } post ? post.Call<string>("Hint") ?? "" : "") : "");
         return (active.Count > 0 ? "Active quests: " + string.Join(", ", active) + "\n" : "") +
                (done.Count > 0 ? "Completed quests: " + string.Join(", ", done) + "\n" : "");
     }

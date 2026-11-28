@@ -353,7 +353,8 @@ public class EventService : MudObject
                 if (region == "") region = row[2];
             }
         }
-        return (area == "" ? "an unmapped corner of Hollowmere" : area, region == "" ? "Hollowmere" : region);
+        var world = WorldName();
+        return (area == "" ? "an unmapped corner of " + world : area, region == "" ? world : region);
     }
 
     private static string Join(List<string> names)
@@ -381,7 +382,9 @@ public class EventService : MudObject
         return sb.ToString();
     }
 
-    private static string DefaultText(string kind) => kind switch
+    private string WorldName() => LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string>("QueryWorldName") ?? "the world";
+
+    private string DefaultText(string kind) => kind switch
     {
         "Discovery" => "On {date}, {participants} discovered {name} in {region}, revealing knowledge thought lost to time.",
         "Victory" => "On {date}, {name} was defeated by {participants}, ending a period of danger in {region}.",
@@ -389,12 +392,12 @@ public class EventService : MudObject
         "Faction" => "On {date}, {name} experienced a significant turning point.",
         "Quest" => "On {date}, {participants} completed {name}, and word of it spread through {region}.",
         "Milestone" => "On {date}, {participants} reached a milestone: {name}.",
-        _ => "On {date}, the course of Hollowmere changed when {name} altered the future of the realm."
+        _ => "On {date}, the course of " + WorldName() + " changed when {name} altered the future of the realm."
     };
 
-    private static string DefaultSignificance(int cls) => cls switch
+    private string DefaultSignificance(int cls) => cls switch
     {
-        >= 6 => "A deed of permanent importance, which Hollowmere will not forget.",
+        >= 6 => "A deed of permanent importance, which " + WorldName() + " will not forget.",
         5 => "A deed that changed the history of {region} and will be told for years.",
         4 => "A legendary deed, long to be spoken of in {region}.",
         3 => "A major event in the history of {region}.",

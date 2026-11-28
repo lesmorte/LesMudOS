@@ -1,7 +1,7 @@
 // @inherit /std/trainer
 
 /// <summary>
-/// The base of the person who gives a hidden class (docs/specs/hidden-classes.md section 7): the Registrar of the Chancery is one. It starts
+/// The base of the person who gives a hidden class (docs/specs/hidden-classes.md section 7, in the game repository). It starts
 /// the quest when a summoned character arrives, keeps the offer at the end, takes the two-step answer, pays the same reward whatever is
 /// answered, and afterwards teaches the class's ranks to its holders only. A content file sets the class id and the lines; the class
 /// itself (the numbers, the summons, the gate) is in /classes.
@@ -94,7 +94,7 @@ public class HiddenGiver : Trainer
         catch (MudRuntimeException) { return ""; }
     }
 
-    /// <summary>The quest has just begun for this character: the content speaks the Registrar's first words.</summary>
+    /// <summary>The quest has just begun for this character: the content speaks the giver's first words.</summary>
     protected virtual void Begin(ObjectRef who) { }
 
     /// <summary>The character came back in the middle of the case: the content picks the thread up.</summary>

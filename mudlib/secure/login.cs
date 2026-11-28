@@ -33,7 +33,7 @@ public class Login : MudObject
     {
         if (!Interactive(Self)) return; // only a login object the driver gave a connection to
         address = ConnectionAddress();
-        Write("\nWelcome to Legends of Hollowmere.\n\nBy what name are you known? ");
+        Write($"\nWelcome to {World().Call<string>("QueryGameName")}.\n\nBy what name are you known? ");
         InputTo(GotName);
     }
 
@@ -220,7 +220,13 @@ public class Login : MudObject
             EnterGame();
             return;
         }
-        var text = new StringBuilder("\nBefore you set out, choose your calling. Each is a way of facing the dangers of Hollowmere:\n\n");
+        // A world with no callings (docs/GAMES.md): nothing to choose.
+        if (Callings().Count == 0)
+        {
+            EnterGame();
+            return;
+        }
+        var text = new StringBuilder($"\nBefore you set out, choose your calling. Each is a way of facing the dangers of {World().Call<string>("QueryWorldName")}:\n\n");
         foreach (var id in Callings())
             if (Registry().Call<ObjectRef>("Class", id) is { } cls)
                 text.Append($"  {cls.Call<string>("QueryClassName")}: {cls.Call<string>("QueryTagline")}\n");
@@ -230,6 +236,8 @@ public class Login : MudObject
     }
 
     private ObjectRef Registry() => LoadObject("/secure/classes");
+
+    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("Config")!;
 
     private List<string> Callings() => Registry().Call<List<string>>("EnabledOfTier", "archetype") ?? new List<string>();
 

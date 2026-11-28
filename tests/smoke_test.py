@@ -363,9 +363,49 @@ def edit(mudlib, path, old, new):
         f.write(source.replace(old, new))
 
 
+WORLD_CONFIG = "/world/config"
+MINIMAL_WORLD = """// @inherit /std/world
+public class WorldConfig : World
+{
+    public override void Create()
+    {
+    }
+}
+"""
+# The demo world's rooms (docs/GAMES.md): in the engine repository they are in mudlib/domains/town; a game's assembled tree leaves them out
+# of its mudlib and keeps a copy here, so that the engine's own suites, which walk the Town, run there too.
+DEMO_COPY = os.path.join(ROOT, "tests", "fixtures", "demo-world", "mudlib")
+DEMO_ROOMS = "domains/town"
+
+
+def set_world(mudlib, **settings):
+    """Test-only: change settings of the world configuration (/world/config, docs/GAMES.md) in a temporary mudlib, e.g.
+    set_world(mudlib, StartRoom="/domains/town/square"). A string value replaces the field's string; the field is added if the world does not set
+    it. With no /world/config at all, a minimal one is written first."""
+    file = os.path.join(mudlib, WORLD_CONFIG.lstrip("/") + ".cs")
+    if not os.path.isfile(file):
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with open(file, "w") as f:
+            f.write(MINIMAL_WORLD)
+    with open(file) as f:
+        source = f.read()
+    for name, value in settings.items():
+        literal = json.dumps(value)
+        pattern = re.compile(r"(\b" + re.escape(name) + r"\s*=\s*)\"(?:[^\"\\]|\\.)*\"\s*;")
+        if pattern.search(source):
+            source = pattern.sub(lambda m: m.group(1) + literal + ";", source, count=1)
+        else:
+            m = re.search(r"public override void Create\(\)\s*\{", source)
+            assert m, "no Create() in " + WORLD_CONFIG
+            source = source[:m.end()] + f"\n        {name} = {literal};" + source[m.end():]
+    with open(file, "w") as f:
+        f.write(source)
+
+
 def copy_mudlib(destination, novice=False, lit=False):
     """Copy the mudlib for a test run, leaving out the build output beside Mudlib.csproj
-    (only at the top: domains may have an obj/ directory of their own)."""
+    (only at the top: domains may have an obj/ directory of their own). If the mudlib has no demo Town (a game's assembled tree), the
+    demo's rooms are laid in from tests/fixtures/demo-world, for the suites that walk it."""
     source = os.path.join(ROOT, "mudlib")
 
     def skip(directory, names):
@@ -373,6 +413,9 @@ def copy_mudlib(destination, novice=False, lit=False):
         return [n for n in names if (top and n in ("bin", "obj")) or n.endswith(".csproj")]
 
     shutil.copytree(source, destination, ignore=skip)
+    town = os.path.join(destination, DEMO_ROOMS)
+    if not os.path.isdir(town) and os.path.isdir(os.path.join(DEMO_COPY, DEMO_ROOMS)):
+        shutil.copytree(os.path.join(DEMO_COPY, DEMO_ROOMS), town)
     if lit:
         all_lit(destination)
     if novice:
@@ -393,7 +436,7 @@ def main():
     mudlib = os.path.join(work, "mudlib")
     copy_mudlib(mudlib)
     # New players start in Vincent's Hollow; this test is about the driver and the Town demo, so start them there.
-    edit(mudlib, "/std/player", '"/domains/hollow/village/square"', '"/domains/town/square"')
+    set_world(mudlib, StartRoom="/domains/town/square")
     driver_dll = os.path.join(ROOT, "src", "LesMudOS.Driver", "bin", "Debug", "net10.0", "LesMudOS.Driver.dll")
     log = open(os.path.join(work, "driver.log"), "w")
     driver = subprocess.Popen(

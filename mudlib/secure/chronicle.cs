@@ -1,5 +1,5 @@
 /// <summary>
-/// The Chronicle: the permanent, append-only memory of Hollowmere, and the
+/// The Chronicle: the permanent, append-only memory of the world, and the
 /// game calendar. It stores the entries, the first occurrences (who did each
 /// thing first), each character's lifetime ESS contribution and the date on
 /// which Year 1 began. Everything that changes it comes from the event service
@@ -17,11 +17,15 @@ public class ChronicleDaemon : MudObject
 
     private static readonly string[] FrozenMonths =
     {
-        "Deepfrost", "Thawmoon", "Sowing", "Blossom", "Greentide", "Highsun",
-        "Goldfields", "Harvest", "Leaf-fall", "Mistwane", "Firstfrost", "Longnight"
+        "the First Month", "the Second Month", "the Third Month", "the Fourth Month", "the Fifth Month", "the Sixth Month",
+        "the Seventh Month", "the Eighth Month", "the Ninth Month", "the Tenth Month", "the Eleventh Month", "the Twelfth Month"
     };
     /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
-    public static string[] Months => (string[])FrozenMonths.Clone();
+    /// <summary>The world's twelve months (docs/GAMES.md); FrozenMonths is the shape of the default and is not used.</summary>
+    public string[] Months => World().Call<string[]>("QueryMonths") ?? (string[])FrozenMonths.Clone();
+    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("Config")!;
+    private string WorldName => World().Call<string>("QueryWorldName") ?? "the world";
+    private string HallName => World().Call<string>("QueryHallName") ?? "Hall of Legends";
 
     /// <summary>The Unix day (seconds / 86400, UTC) on which Year 1 began. Never changes once set.</summary>
     [Saved] private long epochDay;
@@ -103,7 +107,7 @@ public class ChronicleDaemon : MudObject
     private static bool IsLeap(long y) => y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 
     /// <summary>
-    /// Length in days of the Hollowmere year that starts on the given Unix day:
+    /// Length in days of the world's year that starts on the given Unix day:
     /// 360 days in twelve months, then the Turning of five days, or six if a
     /// real 29 February falls in the first 365 days of the year.
     /// </summary>
@@ -143,11 +147,11 @@ public class ChronicleDaemon : MudObject
             year++;
         }
         var offset = (int)(day - start);
-        if (offset >= 360) return $"the {Ordinal(offset - 359)} Day of the Turning, Year {year}";
+        if (offset >= 360) return $"the {Ordinal(offset - 359)} Day of {World().Call<string>("QueryYearEnd")}, Year {year}";
         return $"the {Ordinal(offset % 30 + 1)} Day of {Months[offset / 30]}, Year {year}";
     }
 
-    /// <summary>Today's date in Hollowmere.</summary>
+    /// <summary>Today's date in the world.</summary>
     public string DateText() => DateFor(epochDay, Time() / 86400);
 
     /// <summary>The date of a real timestamp (Unix seconds).</summary>
@@ -297,8 +301,8 @@ public class ChronicleDaemon : MudObject
     /// <summary>The most recent entries, featured ones marked with a star.</summary>
     public string RecentText(int count)
     {
-        if (entries.Count == 0) return "The Chronicle of Hollowmere is still unwritten. Its first page waits for the first deed worth remembering.\n";
-        return "The Chronicle of Hollowmere, most recent entries (a star marks a featured entry):\n" + Listing(QueryRecent(count))
+        if (entries.Count == 0) return $"The Chronicle of {WorldName} is still unwritten. Its first page waits for the first deed worth remembering.\n";
+        return $"The Chronicle of {WorldName}, most recent entries (a star marks a featured entry):\n" + Listing(QueryRecent(count))
                + "Type 'chronicle <number>' to read one in full.\n";
     }
 
@@ -359,7 +363,7 @@ public class ChronicleDaemon : MudObject
     {
         var keys = QueryFirstKeys("firsts");
         if (keys.Count == 0) return "No server firsts have been recorded yet.\n";
-        var sb = new StringBuilder("Server firsts of Hollowmere:\n");
+        var sb = new StringBuilder($"Server firsts of {WorldName}:\n");
         foreach (var key in keys)
         {
             var o = occurred[key];
@@ -378,13 +382,13 @@ public class ChronicleDaemon : MudObject
     public string LegendsText()
     {
         var names = QueryLegends();
-        if (names.Count == 0) return "The Hall of Legends is empty. Many years may pass before a name is carved into it.\n";
-        return "The Hall of Legends:\n" + string.Concat(names.Select(n => $"  {Cap(n)}\n"));
+        if (names.Count == 0) return $"The {HallName} is empty. Many years may pass before a name is carved into it.\n";
+        return $"The {HallName}:\n" + string.Concat(names.Select(n => $"  {Cap(n)}\n"));
     }
 
     public string RecordsText()
     {
-        var sb = new StringBuilder("World records of Hollowmere:\n");
+        var sb = new StringBuilder($"World records of {WorldName}:\n");
         sb.Append("Server firsts:\n");
         var firsts = QueryFirstKeys("firsts");
         if (firsts.Count == 0) sb.Append("  none yet\n");

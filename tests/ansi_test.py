@@ -190,7 +190,7 @@ def main():
         h.write(mudlib, A + name, source)
     with open(os.path.join(mudlib, "domains", "atest", "note.txt"), "w") as f:
         f.write(NOTE)
-    h.edit(mudlib, "/std/player", '"/domains/hollow/village/square"', f'"{A}hall"')
+    h.set_world(mudlib, StartRoom=f"{A}hall")
     proc, log = start_driver(work, mudlib)
     try:
         # ---- default on, rendering ----

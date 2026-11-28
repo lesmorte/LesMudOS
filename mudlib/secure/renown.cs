@@ -19,9 +19,8 @@ public class RenownLedger : MudObject
     private static readonly int[] FrozenTierFloor = { 0, 1, 100, 500, 1000, 2500, 5000, 10000, 25000 };
     /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
     public static int[] TierFloor => (int[])FrozenTierFloor.Clone();
-    private static readonly string[] FrozenTierTitles = { "", "Local Hero", "Wanderer", "Champion", "Defender of Greenvale", "Voice of the People", "Hero of Hollowmere", "Living Legend", "The Mythic" };
-    /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
-    public static string[] TierTitles => (string[])FrozenTierTitles.Clone();
+    /// <summary>The title of each tier: the world's setting (docs/GAMES.md), a copy each time.</summary>
+    public string[] TierTitles => LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string[]>("QueryRenownTitles") ?? new string[9];
 
     /// <summary>What an NPC says first to a character of this tier, in the bible's spirit. Below Recognized: nothing.</summary>
     private static readonly string[] Recognition =
@@ -110,7 +109,8 @@ public class RenownLedger : MudObject
         for (var tier = before + 1; tier <= after; tier++)
         {
             changes.Add("tier:" + TierNames[tier]);
-            if (AddTitle(key, TierTitles[tier])) changes.Add("title:" + TierTitles[tier]);
+            var title = TierTitles[tier] ?? "";
+            if (title != "" && AddTitle(key, title)) changes.Add("title:" + title);
         }
         Save();
         return changes;

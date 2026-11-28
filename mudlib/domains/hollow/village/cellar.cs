@@ -8,7 +8,7 @@ public class TavernCellar : Room
         base.Init();
         var who = ThisPlayer();
         if (who == null || !Interactive(who) || !who.Call<bool>("TakeTip", "stair")) return;
-        var line = LoadObject("/secure/guidepost").Call<string>("Stair");
+        var line = LoadObject("/world/guidepost").Call<string>("Stair");
         CallOut(() => TellObject(who, line), 0);
     }
 

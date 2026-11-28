@@ -1610,7 +1610,7 @@ public abstract class Living : Thing
     }
 
     // ---- Combat: bars, restraints, wards and interrupts ----
-    // Generic effects of a binding kind (docs/specs/bureaucrat.md section 7.3; tests/effects_test.py). A skill from a real object applies them,
+    // Generic effects of a binding kind (tests/effects_test.py). A skill from a real object applies them,
     // after /secure/control.Resolve has said how strongly: they are kept here, on the creature they bind, never saved, and no object from the
     // workshop (restricted code, a creature with a domain) can set, read for effect, or clear any of them on a real creature.
 

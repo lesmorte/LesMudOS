@@ -7,6 +7,6 @@ public class Void : Room
     {
         ShortDesc = "The Void";
         LongDesc = "You float in nothingness while the world is rebuilt around you.";
-        Exits["out"] = "/domains/town/square";
+        Exits["out"] = LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string>("QueryVoidExit") ?? "/std/void";
     }
 }

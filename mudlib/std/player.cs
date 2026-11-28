@@ -8,7 +8,8 @@
 public class Player : Adventurer
 {
     // Where a new character, or one who did not quit in a logout room, enters the game.
-    private const string StartRoom = "/domains/hollow/village/square";
+    /// <summary>Where a new character comes into the world, and anyone whose room is gone: the world's setting (docs/GAMES.md).</summary>
+    private string StartRoom => WorldConfig().Call<string>("QueryStartRoom") ?? "/std/void";
     private const string WizList = "/secure/wizlist";
     private const string Roster = "/secure/roster";
 
@@ -332,7 +333,7 @@ public class Player : Adventurer
         SayToSeers($"{Name} enters the game.\n");
         if (invisible) Write("{yellow}You are invisible.{/} Type {cmd}vis{/} to be seen.\n");
         Look();
-        if (!returning && QueryNeedsGuild()) Write(LoadObject("/secure/guidepost").Call<string>("Welcome"));
+        if (!returning && QueryNeedsGuild() && Guidepost() is { } post) Write(post.Call<string>("Welcome") ?? "");
         PublishingNotice();
     }
 
@@ -549,22 +550,22 @@ public class Player : Adventurer
                   "  A light adds to the room: a torch (+1) turns a dark room dim, a lantern (+2) or a torch with a Glow makes it lit. {cmd}light{/} THING and\n" +
                   "  {cmd}extinguish{/} THING (also {cmd}put out{/}) are quick actions; a light burns down, so {cmd}fill{/} a lantern from a flask of lamp oil. Water puts a torch out.\n" +
                   "  A Mage or a Priest has {cmd}glow{/} (about 20 Focus): a light that goes where you go, for a few minutes. A lit light is a beacon: sneaking past creatures is harder while you carry one.\n" +
-                  "  Harland sells torches and oil; the Rag Torch can be made ({cmd}help crafting{/}), and there is a free one by the Tavern Cellar stair.\n");
+                  WorldConfig().Call<string>("QueryHelpLight"));
             return true;
         }
         if (args.Trim().ToLowerInvariant() is "ranks" or "rank" or "train" or "training")
         {
             Write("Ranks: every skill and spell with a command word has ranks, I, II, III and on. A higher rank is stronger and costs a\n" +
                   "little more; the command word stays the same. Rank II needs level 5, rank III level 10, IV level 15, V level 20.\n" +
-                  "A rank is bought with gold from a trainer of your calling: in Vincent's Hollow for rank II (the loft, the shrine, the\n" +
-                  "Strung Yew and the Practice Yard), at the Hall of Legends in Oakenfell for rank III and above. At a trainer,\n" +
-                  "{cmd}ranks{/} shows what you can learn, the price and anything else a rank asks (Arcane Bolt II asks for ten goblins slain);\n" +
+                  (WorldConfig().Call<string>("QueryHelpRanks") is { Length: > 0 } where ? where :
+                  "A rank is bought with gold from a trainer of your calling. At a trainer, {cmd}ranks{/} shows what you can learn, the price\n" +
+                  "and anything else a rank asks (some ask for creatures slain, a quest done or a standing with a faction);\n") +
                   "{cmd}train{/} SKILL buys the next rank. Ranks cannot be skipped. {cmd}skills{/} shows your rank in each and the next rank's level.\n");
             return true;
         }
         if (args.Trim().ToLowerInvariant() is "start" or "begin" or "beginning" or "guild" or "new" or "newbie")
         {
-            Write(LoadObject("/secure/guidepost").Call<string>("Help"));
+            Write(Guidepost() is { } post ? post.Call<string>("Help") ?? "" : "Look about you, read what you find and talk to the people you meet; {cmd}help{/} lists the commands.\n");
             return true;
         }
         if (args.Trim().ToLowerInvariant() is "weapons" or "weapon" or "reach" or "damage" or "kinds" or "tags" or "armour" or "armor" or "authority" or "binding" or "law")

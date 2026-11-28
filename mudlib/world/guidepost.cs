@@ -2,7 +2,8 @@
 /// The words that send a new character to the Adventurers Guild (docs/specs/play-feel.md, section 15): the line after the first look at the Village
 /// Square, the hint under "You have no quests.", the line at the top of the tavern's cellar stair and the "help start" page. They are written here,
 /// once. The way to the guild is read from the Village Square's real exits, so a builder who moves the guild door changes the words too.
-/// Pure text: it reads and changes nothing, so a wizard's sandbox room may use it. Blueprint only.
+/// Pure text: it reads and changes nothing, so a wizard's sandbox room may use it. Blueprint only. The world names it in /world/config
+/// (Guidepost), and the engine asks it for Welcome(), Hint() and Help(); the cellar stair asks for Stair() itself.
 /// </summary>
 public class Guidepost : MudObject
 {

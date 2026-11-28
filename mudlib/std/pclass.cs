@@ -73,7 +73,7 @@ public abstract class PlayerClass : MudObject
     protected string GateReissue = "";
     /// <summary>The first number of a reference on the paper (the register's serial is added to it).</summary>
     protected int SerialBase;
-    /// <summary>The level at which each skill is given (docs/specs/bureaucrat.md section 7.1); a skill not named here is given at once.</summary>
+    /// <summary>The level at which each skill is given; a skill not named here is given at once.</summary>
     protected Dictionary<string, int> SkillLevels = new();
 
     /// <summary>A skill that the class gives only when the character reaches this level (and at once, at rank I, if the class is taken later).</summary>

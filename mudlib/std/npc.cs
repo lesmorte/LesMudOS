@@ -63,7 +63,7 @@ public class Npc : Living
         };
     }
 
-    /// <summary>One line about how far this character has got in an active quest of this giver, shown by the journal under the objectives; null for none (docs/specs/bureaucrat.md section 7.7).</summary>
+    /// <summary>One line about how far this character has got in an active quest of this giver, shown by the journal under the objectives; null for none.</summary>
     public virtual string? QueryProgressNote(string questId, ObjectRef who) => null;
 
     /// <summary>What this NPC says of one of its quests (title, area, completed, abandoned, items, objectives, abandonable, giver), or null. The journal reads it.</summary>

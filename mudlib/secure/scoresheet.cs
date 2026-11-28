@@ -11,19 +11,6 @@ public class ScoreSheet : MudObject
     private const string Chronicle = "/secure/chronicle";
 
     /// <summary>One sentence for each Renown rank (the order of the ledger's tiers).</summary>
-    private static readonly string[] RankSentences =
-    {
-        "A stranger to the Vale.",
-        "Known by sight to the folk of Vincent's Hollow.",
-        "Recognized throughout Vincent's Hollow.",
-        "Acclaimed across the length of Greenvale.",
-        "Renowned on every road of Greenvale.",
-        "Famous in every tavern from the Hollow to Oakenfell.",
-        "A hero of Hollowmere, and the songs say so.",
-        "A living legend of Hollowmere.",
-        "A name all Hollowmere tells its children.",
-    };
-
     private static string Esc(string text) => text.Replace("{", "{{");
 
     private static string Center(string text, int width)
@@ -51,7 +38,8 @@ public class ScoreSheet : MudObject
     {
         var ledger = LoadObject(Ledger);
         var tier = ledger.Call<int>("TierIndex", ledger.Call<int>("QueryRenown", name));
-        return RankSentences[Math.Max(0, Math.Min(tier, RankSentences.Length - 1))] + "\n";
+        var sentences = LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string[]>("QueryRenownSentences") ?? new[] { "" };
+        return sentences[Math.Max(0, Math.Min(tier, sentences.Length - 1))] + "\n";
     }
 
     /// <summary>

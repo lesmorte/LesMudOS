@@ -1,5 +1,5 @@
 /// <summary>
-/// Base of every faction of Greenvale. A faction is data: the file lives in /factions, inherits this class and sets its
+/// Base of every faction of the world. A faction is data: the file lives in /factions, inherits this class and sets its
 /// fields in Create(); its id is set there too and matches the file name (docs/FACTIONS.md sections 2 and 13). The
 /// registry /secure/factions reads these files. Standings are kept there, not here.
 /// </summary>
@@ -19,7 +19,7 @@ public abstract class Faction : MudObject
     protected string Kind = "";
     /// <summary>One paragraph about the faction, in the owner's words.</summary>
     protected string Description = "";
-    /// <summary>A hidden faction is not shown anywhere until the character has discovered it. Only the Circle of Ash.</summary>
+    /// <summary>A hidden faction is not shown anywhere until the character has discovered it. A world may have any number.</summary>
     protected bool Hidden;
     /// <summary>True if a character starts knowing the faction, at Neutral 0. False if it is met in play.</summary>
     protected bool StartsKnown;

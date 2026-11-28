@@ -2,8 +2,7 @@
 
 /// <summary>
 /// The chronicle ledger: a big book on a stand that reads out the Chronicle of
-/// Hollowmere. It is fixed in place. Put one in a room (the Adventurers Guild
-/// now, the Hall of Legends in Oakenfell later) with MoveObject(CloneObject(...), Self)
+/// the world. It is fixed in place. Put one in a room (a guild hall, say) with MoveObject(CloneObject(...), Self)
 /// from the room's Create().
 ///
 /// `read chronicle` shows the recent entries; `chronicle`, `chronicle <number>`,
@@ -19,7 +18,8 @@ public class ChronicleLedger : Thing
     {
         Name = "chronicle ledger";
         ShortDesc = "a chronicle ledger on a stand";
-        LongDesc = "A great book bound in dark leather lies open on a carved oak stand. Its pages are written in many hands, and a brass plate on the stand reads: THE CHRONICLE OF HOLLOWMERE. You could {cmd}read{/} it, or use {cmd}chronicle{/} to search it.";
+        var world = (LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string>("QueryWorldName") ?? "the world").ToUpperInvariant();
+        LongDesc = "A great book bound in dark leather lies open on a carved oak stand. Its pages are written in many hands, and a brass plate on the stand reads: THE CHRONICLE OF " + world + ". You could {cmd}read{/} it, or use {cmd}chronicle{/} to search it.";
         Ids.AddRange(new[] { "ledger", "chronicle", "book", "stand", "chronicle ledger", "the chronicle" });
     }
 
