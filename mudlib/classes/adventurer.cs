@@ -1,16 +1,19 @@
 // @inherit /std/pclass
 
-/// <summary>Adventurer archetype. Numbers and kit are in docs/CLASS_SYSTEM.md section 7.</summary>
+/// <summary>
+/// The demo world's one calling (docs/GAMES.md). A world's callings are files in /classes that inherit /std/pclass; the choice at character
+/// creation lists every enabled one of tier "archetype" (with none, there is no choice). The numbers are the engine's plainest: a game sets its own.
+/// </summary>
 public class AdventurerClass : PlayerClass
 {
     public override void Create()
     {
         ClassName = "Adventurer";
         Tier = "archetype";
-        SortOrder = 5;
+        SortOrder = 1;
         Title = "Adventurer";
-        Tagline = "A little of everything and a nose for the road. Hardy, resourceful and well supplied.";
-        Description = "The adventurer wields most weapons, wears light armor and may carry a shield. Starting Vitality 30, 70 Endurance and 70 Focus, and the best gold. Skills: Double Strike, Appraise. Traits: Survival Training, Improvised Combat, Traveler's Instinct, Jack of All Trades.";
+        Tagline = "Anyone who has left home to see what is out there.";
+        Description = "The demo world's only calling: any weapon, any armour, a shield, and Second Wind to get back on your feet.";
         StartReaction = 2.5;
         VitalityBase = 10;
         VitalityPerLevel = 8;
@@ -19,14 +22,11 @@ public class AdventurerClass : PlayerClass
         FocusBase = 50;
         FocusPerLevel = 2;
         StartAttributes = new() { ["might"] = 6, ["grace"] = 6, ["vigor"] = 6, ["insight"] = 6, ["spirit"] = 6, ["resolve"] = 6 };
-        AttackRate = 0.98;
+        AttackRate = 1.0;
         StartGold = 20;
-        Weapons.AddRange(new[] { "dagger", "sword", "spear", "axe", "mace", "staff" });
-        ArmorTypes.AddRange(new[] { "light" });
+        Weapons.Add("*");
+        ArmorTypes.AddRange(new[] { "light", "medium", "heavy" });
         Shield = true;
-        Skills.AddRange(new[] { "double_strike", "appraise" });
-        Traits.AddRange(new[] { "survival_training", "improvised_combat", "travelers_instinct", "jack_of_all_trades" });
-        Kit.AddRange(new[] { "/domains/hollow/obj/training_spear", "/domains/hollow/obj/trail_ration", "/domains/hollow/obj/trail_ration" });
-        Description += " Starts even in all six attributes: Might, Grace, Vigor, Insight, Spirit and Resolve.";
+        Skills.Add("second_wind");
     }
 }

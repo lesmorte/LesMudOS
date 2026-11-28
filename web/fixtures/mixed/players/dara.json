@@ -1,9 +1,0 @@
-{
-  "advancedClass": "druid",
-  "archetype": "mage",
-  "Level": 11,
-  "passwordHash": "pbkdf2-sha256$210000$FIXTURE$FIXTURE",
-  "title": "the newcomer",
-  "xp": 0,
-  "quests": {}
-}

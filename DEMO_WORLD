@@ -1,0 +1,7 @@
+# The demo world: the files of the engine repository that are a world, not the engine (docs/GAMES.md).
+# tools/assemble.sh in a game repository removes exactly these from the game's tree (and keeps a copy for the engine's
+# tests under tests/fixtures/demo-world). One path per line, relative to the repository root; a directory means all of it.
+mudlib/domains/town
+mudlib/world
+mudlib/classes
+mudlib/skills
