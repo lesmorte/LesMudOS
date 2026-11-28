@@ -1,5 +1,5 @@
 """Shared harness for the red-team scripts: a private driver on a copy of the mudlib, a level 10 (chief), an ordinary player
-(pat, the victim, standing in the real village square) and a level 1 wizard (wren, the attacker). Follows tests/sandbox_test.py.
+(pat, the victim, standing in the real Town Square) and a level 1 wizard (wren, the attacker). Follows tests/sandbox_test.py.
 
 Each script prints PASS/FAIL lines; FAIL means the hole is open (the attack worked). Exit status 1 if any check failed."""
 import os
@@ -101,7 +101,7 @@ class Game:
         raise RuntimeError("driver did not start")
 
     def setup_people(self, extra=()):
-        """chief (10), pat (0, in the village square), wren (1); extra: (name, level) pairs."""
+        """chief (10), pat (0, in the Town Square), wren (1); extra: (name, level) pairs."""
         self.chief = h.Client("chief")
         self.chief.read_until("> ")
         self.chief.command("promote " + SECRET)

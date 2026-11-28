@@ -38,7 +38,7 @@ public class ScoreSheet : MudObject
     {
         var ledger = LoadObject(Ledger);
         var tier = ledger.Call<int>("TierIndex", ledger.Call<int>("QueryRenown", name));
-        var sentences = LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string[]>("QueryRenownSentences") ?? new[] { "" };
+        var sentences = LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<string[]>("QueryRenownSentences") ?? new[] { "" };
         return sentences[Math.Max(0, Math.Min(tier, sentences.Length - 1))] + "\n";
     }
 

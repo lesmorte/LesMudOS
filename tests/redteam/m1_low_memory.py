@@ -39,7 +39,7 @@ def main():
         rtlib.check("M1: past three quarters of the heap limit the driver saves every player and logs it", "saving every player" in log, log[-500:])
         rtlib.check("M1: an allocation past the limit fails as an error for the wizard", "***" in last, last)
         rtlib.check("M1: the driver is still running", g.alive())
-        rtlib.check("M1: an ordinary player is still answered", "Village Square" in g.pat.command("look", timeout=60))
+        rtlib.check("M1: an ordinary player is still answered", "Town Square" in g.pat.command("look", timeout=60))
     finally:
         g.stop()
         os.environ.pop("DOTNET_GCHeapHardLimit", None)

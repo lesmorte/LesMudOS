@@ -88,7 +88,7 @@ def main():
         g.chief.command("clone /domains/rt/probe")
         g.pat = h.Client("pat")
         g.pat.read_until("> ")
-        rtlib.check("F1b stall: an ordinary player plays on after the restart", "Village Square" in g.pat.command("look") or "square" in g.pat.command("look").lower())
+        rtlib.check("F1b stall: an ordinary player plays on after the restart", "Town Square" in g.pat.command("look") or "square" in g.pat.command("look").lower())
         g.wren = h.Client("wren")
         g.wren.read_until("> ")
         out = g.wren.command("goto /wiz/wren/lab")

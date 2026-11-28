@@ -33,7 +33,7 @@ Then, in DEST: `dotnet build`, the suites, `dotnet run --project src/LesMudOS.Dr
 
 ## The world configuration
 
-The engine names no room, person or place of any world. What it needs to know of the world it reads from one object, `/world/config`, which the game supplies and which inherits `/std/world`. The engine reads it only through `/secure/world`: `Config()` is `/world/config`, or `/std/world` with neutral defaults if there is none or it does not compile (a new player then starts in the Void). Only a level 10 wizard can change `/world`.
+The engine names no room, person or place of any world. What it needs to know of the world it reads from one object, `/world/config`, which the game supplies and which inherits `/std/world`. The engine reads it only through `/secure/world`: `QueryConfig()` is `/world/config`, or `/std/world` with neutral defaults if there is none or it does not compile (a new player then starts in the Void). Only a level 10 wizard can change `/world`.
 
 ```csharp
 // @inherit /std/world
@@ -64,7 +64,7 @@ public class WorldConfig : World
 | `HelpRanks`, `HelpLight` | "" | the world's paragraph of `help ranks` (where the trainers are) and line of `help light` (who sells light) |
 | `LegacyQuestGivers` | none | quests given before the quest journal existed (old saves only) |
 
-A new setting is a field of `/std/world` with a neutral default and a `Query` method, read through `/secure/world`; a world that does not set it keeps working. Tests change settings in their temporary mudlib with `smoke_test.set_world(mudlib, StartRoom="...")`, and `smoke_test.use_town(mudlib)` makes the demo Town the world of an engine suite whatever game the tree holds.
+A new setting is a field of `/std/world` with a neutral default and a `Query` method (read-only by name, so sandbox code may read it too), read through `/secure/world`; a world that does not set it keeps working. Tests change settings in their temporary mudlib with `smoke_test.set_world(mudlib, StartRoom="...")`, and `smoke_test.use_town(mudlib)` makes the demo Town the world of an engine suite whatever game the tree holds.
 
 ## Trusted trees
 

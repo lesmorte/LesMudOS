@@ -449,7 +449,7 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-test-")
     mudlib = os.path.join(work, "mudlib")
     copy_mudlib(mudlib)
-    # New players start in Vincent's Hollow; this test is about the driver and the Town demo, so start them there.
+    # The world of this suite is the Town demo, whatever game the tree holds.
     set_world(mudlib, StartRoom="/domains/town/square")
     driver_dll = os.path.join(ROOT, "src", "LesMudOS.Driver", "bin", "Debug", "net10.0", "LesMudOS.Driver.dll")
     log = open(os.path.join(work, "driver.log"), "w")

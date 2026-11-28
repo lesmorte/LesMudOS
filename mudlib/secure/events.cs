@@ -382,7 +382,7 @@ public class EventService : MudObject
         return sb.ToString();
     }
 
-    private string WorldName() => LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string>("QueryWorldName") ?? "the world";
+    private string WorldName() => LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<string>("QueryWorldName") ?? "the world";
 
     private string DefaultText(string kind) => kind switch
     {

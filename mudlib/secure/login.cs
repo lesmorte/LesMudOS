@@ -237,7 +237,7 @@ public class Login : MudObject
 
     private ObjectRef Registry() => LoadObject("/secure/classes");
 
-    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("Config")!;
+    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!;
 
     private List<string> Callings() => Registry().Call<List<string>>("EnabledOfTier", "archetype") ?? new List<string>();
 

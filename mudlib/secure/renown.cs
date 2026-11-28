@@ -20,7 +20,7 @@ public class RenownLedger : MudObject
     /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
     public static int[] TierFloor => (int[])FrozenTierFloor.Clone();
     /// <summary>The title of each tier: the world's setting (docs/GAMES.md), a copy each time.</summary>
-    public string[] TierTitles => LoadObject("/secure/world").Call<ObjectRef>("Config")!.Call<string[]>("QueryRenownTitles") ?? new string[9];
+    public string[] TierTitles => LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<string[]>("QueryRenownTitles") ?? new string[9];
 
     /// <summary>What an NPC says first to a character of this tier, in the bible's spirit. Below Recognized: nothing.</summary>
     private static readonly string[] Recognition =

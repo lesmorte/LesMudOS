@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where a login begins (docs/specs/play-feel.md, "Where a login begins"): a character who leaves the game by quit, by a dropped
 connection or by the idle timeout wakes in the room they left, through the ordinary arrival (an aggressive creature there engages);
-a new character, a save with no room, a room that does not load, the void and a room under /wiz all fall back to the Village Square
+a new character, a save with no room, a room that does not load, the void and a room under /wiz all fall back to the start room (the Town Square in the engine's suites)
 without a message.
 
 Usage (from the repository root, after `dotnet build`):
@@ -104,6 +104,7 @@ def main():
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
     h.use_town(mudlib)
+    h.set_world(mudlib, RespawnRoom="/domains/town/tavern")  # the dead wake somewhere other than the start room
     os.makedirs(os.path.join(mudlib, "domains", "rt"))
     h.write(mudlib, TEST + "a", a.room("RtA", "Return Room A", {"up": h.TOWN_SQUARE, "wolf": TEST + "den"}, reset=3000))
     h.write(mudlib, TEST + "den", a.room("RtDen", "Return Wolf Den", {"out": TEST + "a"}, f'        AddSpawn("{TEST}wolf");\n', reset=3000))
@@ -152,7 +153,7 @@ def run(work):
         linger_tests(work)
         return
     rita = login("rita")
-    check("a new character starts in the Village Square", rita.command("look"), "Village Square")
+    check("a new character starts in the start room", rita.command("look"), "Town Square")
     check("down to room A", rita.command("down"), "Return Room A")
     rita.command("quit")
     rita.closed(3)
@@ -161,10 +162,10 @@ def run(work):
     check("quit in room A: the next login is room A", where(again), "Return Room A")
     check("and no error shown", text, absent=("rror", "***"))
     again.command("up")
-    check("up from there is the square", again.command("look"), "Village Square")
+    check("up from there is the square", again.command("look"), "Town Square")
     again.command("quit")
     again.closed(3)
-    check("a character who quit in the square wakes in the square", where(h.Client("rita")), "Village Square")
+    check("a character who quit in the square wakes in the square", where(h.Client("rita")), "Town Square")
 
     dave = login("dave")
     dave.command("down")
@@ -220,7 +221,7 @@ def run(work):
         check(f"{label} as the saved room: the save could be edited", str(set_room(work, "wren", value)), "True")
         c = h.Client("wren")
         text = c.read_until("> ")
-        check(f"{label} as the saved room: login never places a wizard in sandbox space", where(c), "Village Square", absent=("rror",))
+        check(f"{label} as the saved room: login never places a wizard in sandbox space", where(c), "Town Square", absent=("rror",))
         check(f"{label} as the saved room: no workshop entered at login", text, absent=("step into the workshop",))
     boss.command("quit")
 
@@ -234,7 +235,7 @@ def run(work):
         check(f"{label}: the save could be edited", str(set_room(work, name, value)), "True")
         c = h.Client(name)
         text = c.read_until("> ")
-        check(f"{label}: the next login is the Village Square, with no error", where(c), "Village Square", absent=("rror",))
+        check(f"{label}: the next login is the start room, with no error", where(c), "Town Square", absent=("rror",))
         check(f"{label}: and no error was shown", text, absent=("rror", "***"))
     linger_tests(work)
 
@@ -329,7 +330,7 @@ def linger_tests(work):
     again.command("flee")
     again.command("quit")
     again.closed(3)
-    # ---- killed while link-dead: an ordinary death, the next login wakes in the Guest Rooms ----
+    # ---- killed while link-dead: an ordinary death, the next login wakes where the world's dead wake (the tavern here) ----
     gil = login("gilbert")
     gil.command("down")
     gil.command("brute")
@@ -337,7 +338,7 @@ def linger_tests(work):
     time.sleep(LINGER + 4)
     back = h.Client("gilbert")
     text = back.read_until("> ")
-    check("death: the next login wakes in the Guest Rooms", text + back.command("look"), "Guest")
+    check("death: the next login wakes where the dead wake (the tavern, in this test)", text + back.command("look"), "The Compiled Griffin")
     check("death: with the penalties of a death (the corpse holds the belongings)", back.command("inventory"), absent=("Return",))
     back.command("quit")
     back.closed(3)

@@ -23,7 +23,7 @@ public class ChronicleDaemon : MudObject
     /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
     /// <summary>The world's twelve months (docs/GAMES.md); FrozenMonths is the shape of the default and is not used.</summary>
     public string[] Months => World().Call<string[]>("QueryMonths") ?? (string[])FrozenMonths.Clone();
-    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("Config")!;
+    private ObjectRef World() => LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!;
     private string WorldName => World().Call<string>("QueryWorldName") ?? "the world";
     private string HallName => World().Call<string>("QueryHallName") ?? "Hall of Legends";
 

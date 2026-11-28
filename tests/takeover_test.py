@@ -228,7 +228,7 @@ def run(work):
     text = swap.read_until("> ")
     check("password prompt: the new connection gets a clean command prompt", text, TAKE, "question that was waiting for your answer was cancelled")
     check("password prompt: its first line is a command, not an answer", swap.command(PW), "What?")
-    check("password prompt: the character is not locked out afterwards", swap.command("look"), "Village Square")
+    check("password prompt: the character is not locked out afterwards", swap.command("look"), "Town Square")
     swap.command("quit")
     swap.closed(3)
 
@@ -411,7 +411,7 @@ def run(work):
     text = swap.read_until("> ")
     check("idle: taken over at the warning", text, TAKE)
     time.sleep(16.0)                      # past the moment the old connection would have been cut (30 s of silence)
-    check("idle: the takeover counts as activity: the new connection is still here after the old one's deadline", swap.command("look"), "Village Square")
+    check("idle: the takeover counts as activity: the new connection is still here after the old one's deadline", swap.command("look"), "Town Square")
     swap.command("quit")
     swap.closed(3)
 

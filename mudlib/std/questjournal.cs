@@ -44,7 +44,7 @@ public abstract class QuestJournal : Living
     private const string Registry = "/secure/chronicle";
 
     /// <summary>The world's settings (docs/GAMES.md): /world/config, or the engine's defaults.</summary>
-    protected ObjectRef WorldConfig() => LoadObject("/secure/world").Call<ObjectRef>("Config")!;
+    protected ObjectRef WorldConfig() => LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!;
 
     /// <summary>The quests that were given before the journal was kept: who gave them, so that their text can be found (a world setting). Nothing else uses this.</summary>
     private Dictionary<string, string> LegacyGivers => legacyGivers ??= WorldConfig().Call<Dictionary<string, string>>("QueryLegacyQuestGivers") ?? new();
