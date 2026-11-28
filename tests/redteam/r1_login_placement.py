@@ -83,7 +83,7 @@ def main():
         d = relogin(g)
         print("after quit:", d.strip()[:200])
         rtlib.check("R1: quit in the own home: the login is the room the workshop was entered from, unmarked, with the real gold",
-                    "env=/domains/hollow/village/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
+                    "env=/domains/town/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
 
         g.wren.command("goto /wiz/wren/lab")
         g.wren.command("clone /wiz/wren/wand")
@@ -91,7 +91,7 @@ def main():
         g.wren.sock.close()
         time.sleep(2)
         d = relogin(g)
-        rtlib.check("R1: a drop in the own home: the same", "env=/domains/hollow/village/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
+        rtlib.check("R1: a drop in the own home: the same", "env=/domains/town/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
 
         # The link-dead linger (main): no body ever lingers in sandbox space, even a wizard demoted while inside; sandbox code
         # cannot register its owner as link-dead.
@@ -106,7 +106,7 @@ def main():
         time.sleep(2)
         d = relogin(g)
         rtlib.check("R1: a wizard demoted in the workshop who drops does not linger there: the next login is outside, unmarked, real gold",
-                    "env=/domains/hollow/village/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
+                    "env=/domains/town/square" in d and "workshop=False" in d and f"gold={gold} " in d, d)
         g.chief.command("promote wren 1")
 
         for value, label in (("/wiz/wren/lab", "the own home"), ("/wiz/chief/hall", "another wizard's home"), ("/Wiz/wren/lab", "the own home spelled otherwise")):
@@ -114,7 +114,7 @@ def main():
             time.sleep(1)
             set_room(g, "wren", value)
             d = relogin(g)
-            rtlib.check(f"R1: a save naming {label} logs in at the start room, unmarked", "env=/domains/hollow/village/square" in d and "workshop=False" in d, d)
+            rtlib.check(f"R1: a save naming {label} logs in at the start room, unmarked", "env=/domains/town/square" in d and "workshop=False" in d, d)
         rtlib.check("R1: the driver is running", g.alive())
     finally:
         g.stop()

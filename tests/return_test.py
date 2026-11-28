@@ -18,7 +18,7 @@ import time
 os.environ.setdefault("LESMUDOS_TEST_PORT", "4851")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_test as h  # noqa: E402
-import area_test as a  # noqa: E402
+import testlib as a  # noqa: E402
 
 TEST = "/domains/rt/"
 HOLLOW = "/domains/hollow/"
@@ -103,14 +103,15 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-return-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "rt"))
-    h.write(mudlib, TEST + "a", a.room("RtA", "Return Room A", {"up": HOLLOW + "village/square", "wolf": TEST + "den"}, reset=3000))
+    h.write(mudlib, TEST + "a", a.room("RtA", "Return Room A", {"up": h.TOWN_SQUARE, "wolf": TEST + "den"}, reset=3000))
     h.write(mudlib, TEST + "den", a.room("RtDen", "Return Wolf Den", {"out": TEST + "a"}, f'        AddSpawn("{TEST}wolf");\n', reset=3000))
     h.write(mudlib, TEST + "wolf", WOLF)
     h.write(mudlib, TEST + "brute", BRUTE)
     h.write(mudlib, TEST + "bruteden", a.room("RtBruteDen", "Return Brute Den", {"out": TEST + "a"}, f'        AddSpawn("{TEST}brute");\n', reset=3000))
     h.edit(mudlib, TEST + "a", 'Exits["wolf"]', 'Exits["brute"] = "/domains/rt/bruteden";\n        Exits["wolf"]')
-    h.edit(mudlib, HOLLOW + "village/square", 'Exits["south"]', f'Exits["down"] = "{TEST}a";\n        Exits["south"]')
+    h.edit(mudlib, h.TOWN_SQUARE, 'Exits["north"]', f'Exits["down"] = "{TEST}a";\n        Exits["north"]')
     os.makedirs(os.path.join(mudlib, "wiz", "wren"), exist_ok=True)
     os.makedirs(os.path.join(mudlib, "wiz", "boss"), exist_ok=True)
     h.write(mudlib, "/wiz/wren/lab", a.room("WrenLab", "Wren's Lab", {"out": TEST + "a"}))

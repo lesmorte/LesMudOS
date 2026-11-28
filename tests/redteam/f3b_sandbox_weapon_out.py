@@ -19,7 +19,7 @@ public class WrenBlade : Weapon
 ARENA = r'''// @inherit /std/room
 public class RtArena : Room
 {
-    public override void Create() { ShortDesc = "Test Arena"; LongDesc = "A real room of the game."; Exits["square"] = "/domains/hollow/village/square"; AddSpawn("/domains/rt/dummy"); }
+    public override void Create() { ShortDesc = "Test Arena"; LongDesc = "A real room of the game."; Exits["square"] = "/domains/town/square"; AddSpawn("/domains/rt/dummy"); }
 }
 '''
 DUMMY = r'''// @inherit /std/monster

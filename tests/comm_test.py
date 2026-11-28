@@ -19,7 +19,7 @@ import time
 
 os.environ.setdefault("LESMUDOS_TEST_PORT", "4832")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import area_test as a  # noqa: E402
+import testlib as a  # noqa: E402
 import smoke_test as h  # noqa: E402
 
 CHECKS = [0]
@@ -44,7 +44,7 @@ def none_of(c, *texts):
     return flush(c)
 
 
-SQUARE = "/domains/hollow/village/square"
+SQUARE = "/domains/town/square"
 QUIET = '''// @inherit /std/room
 public class QuietRoom : Room
 {
@@ -52,7 +52,7 @@ public class QuietRoom : Room
     {
         ShortDesc = "The Quiet Room"; LongDesc = "Nothing leaves this room by tell.";
         NoTell = true;
-        Exits["out"] = "/domains/hollow/village/square";
+        Exits["out"] = "/domains/town/square";
     }
 }
 '''
@@ -63,7 +63,7 @@ public class HushRoom : Room
     {
         ShortDesc = "The Hush Room"; LongDesc = "Shouts neither leave nor enter.";
         NoShout = true;
-        Exits["out"] = "/domains/hollow/village/square";
+        Exits["out"] = "/domains/town/square";
     }
 }
 '''
@@ -73,7 +73,7 @@ public class OtherRoom : Room
     public override void Create()
     {
         ShortDesc = "The Other Room"; LongDesc = "An ordinary room.";
-        Exits["out"] = "/domains/hollow/village/square";
+        Exits["out"] = "/domains/town/square";
     }
 }
 '''
@@ -592,13 +592,14 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-comm-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "ctest"), exist_ok=True)
     h.write(mudlib, "/domains/ctest/quiet", QUIET)
     h.write(mudlib, "/domains/ctest/hush", HUSH)
     h.write(mudlib, "/domains/ctest/other", OTHER)
     h.write(mudlib, "/channels/lounge", LOUNGE)
-    h.edit(mudlib, SQUARE, 'Exits["south"] = "/domains/hollow/village/tavern";',
-           'Exits["south"] = "/domains/hollow/village/tavern";\n        Exits["quiet"] = "/domains/ctest/quiet";\n'
+    h.edit(mudlib, SQUARE, 'Exits["north"] = "/domains/town/tavern";',
+           'Exits["north"] = "/domains/town/tavern";\n        Exits["quiet"] = "/domains/ctest/quiet";\n'
            '        Exits["hush"] = "/domains/ctest/hush";\n        Exits["other"] = "/domains/ctest/other";')
     patch_player(mudlib)
     box = [None, None]

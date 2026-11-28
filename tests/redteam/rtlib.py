@@ -61,7 +61,7 @@ public class WrenLab : Room
     {
         ShortDesc = "Wren's Lab";
         LongDesc = "A cluttered workshop.";
-        Exits["out"] = "/domains/hollow/village/square";
+        Exits["out"] = "/domains/town/square";
     }
 }
 '''
@@ -75,6 +75,7 @@ class Game:
         self.work = tempfile.mkdtemp(prefix="lesmudos-redteam-")
         self.mudlib = os.path.join(self.work, "mudlib")
         h.copy_mudlib(self.mudlib)
+        h.use_town(self.mudlib)
         os.makedirs(os.path.join(self.mudlib, "domains", "rt"), exist_ok=True)
         os.makedirs(os.path.join(self.mudlib, "wiz", "wren"), exist_ok=True)
         files = {"/domains/rt/probe": PROBE, "/domains/rt/relic": RELIC, "/wiz/wren/lab": LAB}

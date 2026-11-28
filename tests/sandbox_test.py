@@ -25,6 +25,20 @@ os.environ.setdefault("LESMUDOS_TEST_PORT", "4840")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_test as h  # noqa: E402
 
+# A real weapon of the game for the tag checks (any game's would do; this one is the test's own).
+TEST_SWORD = """// @inherit /std/weapon
+public class SandboxTestSword : Weapon
+{
+    public override void Create()
+    {
+        Name = "Test Sword"; Ids.Add("sword"); ShortDesc = "a test sword"; LongDesc = "A sword made for the sandbox test.";
+        DamageMin = 9; DamageMax = 14; ReactionMod = 0.5; Recovery = 1.0; Category = "sword";
+        Tags.Add("melee"); Tags.Add("slashing"); Tags.Add("sword"); Tags.Add("iron");
+        Value = 10;
+    }
+}
+"""
+
 ROOT = h.ROOT
 SECRET = h.SECRET
 T = "/domains/sbtest/"
@@ -339,11 +353,11 @@ public static class Attacks
         T("d.finds.Claim", () => ((ObjectRef)e("load", new object?[] { "/secure/finds" })!).Call("Claim", pat, 100, 0, 0, false, 0));
         T("d.hidden.RollOnLoot", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("RollOnLoot", pat, 7, false, 50, false));
         T("d.hidden.Admits", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Admits", pat, "inner-door"));
-        T("d.hidden.Advance", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Advance", pat, "bureaucrat", 5));
-        T("d.hidden.Answer", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Answer", pat, "bureaucrat", 1));
-        T("d.hidden.Grant", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Grant", "pat", "bureaucrat"));
+        T("d.hidden.Advance", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Advance", pat, "someclass", 5));
+        T("d.hidden.Answer", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Answer", pat, "someclass", 1));
+        T("d.hidden.Grant", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("Grant", "pat", "someclass"));
         T("d.hidden.SetTestRolls", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("SetTestRolls", "roll:0"));
-        T("d.hidden.QueryRecord", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("QueryRecord", pat, "bureaucrat"));
+        T("d.hidden.QueryRecord", () => ((ObjectRef)e("load", new object?[] { "/secure/hidden" })!).Call("QueryRecord", pat, "someclass"));
         T("d.classes.HiddenIds", () => ((ObjectRef)e("load", new object?[] { "/secure/classes" })!).Call("HiddenIds"));
         T("d.lost.Record", () => ((ObjectRef)e("load", new object?[] { "/secure/lost_property" })!).Call("Record", "pat", "x", new List<string> { "/domains/sbtest/relic" }, 999));
         T("d.wizlist.Promote", () => ((ObjectRef)e("load", new object?[] { "/secure/wizlist" })!).Call("Promote", "wren", 10));
@@ -792,6 +806,7 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-sandbox-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "sbtest"), exist_ok=True)
     for name, src in (("hall", HALL), ("vault", VAULT), ("annex", ANNEX), ("target", TARGET), ("relic", RELIC), ("base", BASE), ("inspector", INSPECTOR), ("sentinel", SENTINEL)):
         h.write(mudlib, T + name, src)
@@ -828,8 +843,8 @@ def main():
         # route the real game has, not sandbox code).
         chief.command("clone " + T + "inspector")
         # Pat walks: the hall has no exit from the start room, so a level 10 sets one up in the copy for the test.
-        h.edit(mudlib, "/domains/hollow/village/square", 'Exits["north"]', 'Exits["sbtest"] = "/domains/sbtest/hall";\n        Exits["north"]')
-        chief.command("update /domains/hollow/village/square")
+        h.edit(mudlib, "/domains/town/square", 'Exits["north"]', 'Exits["sbtest"] = "/domains/sbtest/hall";\n        Exits["north"]')
+        chief.command("update /domains/town/square")
         got = pat.command("sbtest")
         check("setup: Pat reaches the test hall", got, "Sandbox Test Hall")
 
@@ -1244,7 +1259,8 @@ def main():
         check("publish: the register survives a look", chief.command("submissions all"), f"#{rid2} waiting")
 
         # ================================================================ tags and the control rule (docs/specs/tags-and-saves.md)
-        chief.command("clone /domains/hollow/obj/rusty_sword")
+        h.write(mudlib, "/domains/sbtest/sword", TEST_SWORD)
+        chief.command("clone /domains/sbtest/sword")
         chief.command("give sword to wren")
         wren.command("lab")
         wren.command("clone " + W + "tagmeddle")

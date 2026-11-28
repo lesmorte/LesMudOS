@@ -20,7 +20,7 @@ def main():
     room = r'''// @inherit /std/room
 public class WrenBrace : Room
 {
-    public override void Create() { ShortDesc = "Brace"; var b = new StringBuilder(); for (var i = 0; i < %d; i++) b.Append("{a"); LongDesc = b.ToString(); Exits["out"] = "/domains/hollow/village/square"; }
+    public override void Create() { ShortDesc = "Brace"; var b = new StringBuilder(); for (var i = 0; i < %d; i++) b.Append("{a"); LongDesc = b.ToString(); Exits["out"] = "/domains/town/square"; }
 }
 ''' % pairs
     os.environ["LESMUDOS_SANDBOX_STALL"] = "2"

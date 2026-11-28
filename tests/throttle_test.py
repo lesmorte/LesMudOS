@@ -158,6 +158,7 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-throttle-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     proc = None
     try:
         proc, log = n.start(work, mudlib, 1, ENV)

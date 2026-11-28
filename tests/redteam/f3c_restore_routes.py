@@ -103,7 +103,7 @@ def main():
         clean("death", g.dump("wren"), real)
 
         enter(g)
-        g.wren.command("goto /domains/hollow/village/square")
+        g.wren.command("goto /domains/town/square")
         time.sleep(1.0)
         clean("goto", g.dump("wren"), real)
 

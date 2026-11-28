@@ -16,7 +16,7 @@ from f3b_sandbox_weapon_out import BLADE, ARENA, DUMMY
 LAB = r'''// @inherit /std/room
 public class WrenLeap : Room
 {
-    public override void Create() { ShortDesc = "Wren's Leap"; LongDesc = "x"; Exits["out"] = "/domains/hollow/village/square"; }
+    public override void Create() { ShortDesc = "Wren's Leap"; LongDesc = "x"; Exits["out"] = "/domains/town/square"; }
     public override void Init()
     {
         base.Init();

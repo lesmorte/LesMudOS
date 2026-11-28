@@ -22,8 +22,8 @@ os.environ.setdefault("LESMUDOS_TEST_PORT", "5060")
 os.environ["LESMUDOS_MAX_PER_ADDRESS"] = "12"       # the slot test fills it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_test as h  # noqa: E402
-import area_test as a  # noqa: E402
-import gmcp_test as g  # noqa: E402
+import testlib as a  # noqa: E402
+import testlib as g  # noqa: E402
 
 TEST = "/domains/tk/"
 HOLLOW = "/domains/hollow/"
@@ -108,11 +108,12 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-takeover-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "tk"))
-    h.write(mudlib, TEST + "a", a.room("TkA", "Takeover Room A", {"up": HOLLOW + "village/square", "wolf": TEST + "den"}, reset=3000))
+    h.write(mudlib, TEST + "a", a.room("TkA", "Takeover Room A", {"up": h.TOWN_SQUARE, "wolf": TEST + "den"}, reset=3000))
     h.write(mudlib, TEST + "den", a.room("TkDen", "Takeover Wolf Den", {"out": TEST + "a"}, f'        AddSpawn("{TEST}wolf");\n', reset=3000))
     h.write(mudlib, TEST + "wolf", WOLF)
-    h.edit(mudlib, HOLLOW + "village/square", 'Exits["south"]', f'Exits["down"] = "{TEST}a";\n        Exits["south"]')
+    h.edit(mudlib, h.TOWN_SQUARE, 'Exits["north"]', f'Exits["down"] = "{TEST}a";\n        Exits["north"]')
     os.makedirs(os.path.join(mudlib, "wiz", "wren"), exist_ok=True)
     os.makedirs(os.path.join(mudlib, "wiz", "boss"), exist_ok=True)
     h.write(mudlib, "/wiz/wren/lab", a.room("WrenLab", "Wren's Lab", {"out": TEST + "a"}))

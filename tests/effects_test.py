@@ -27,8 +27,8 @@ import time
 os.environ.setdefault("LESMUDOS_TEST_PORT", "5071")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_test as h  # noqa: E402
-import area_test as a  # noqa: E402
-import rank_test as rk  # noqa: E402
+import testlib as a  # noqa: E402
+import testlib as rk  # noqa: E402
 
 T = "/domains/efxtest/"
 check = h.check
@@ -176,11 +176,11 @@ def files():
         AddCombatAction("jab", "Jab", preparation: 0, recovery: 0.5, strike: "JABS out!", reach: "melee", damage: "piercing", tagKind: "jab");''')
     # a level 8 creature, for the save-penalty cells (resistance 12, 70 points above a level 1 caster)
     f[T + "lv8"] = creature("EfxLv8", "lv8", level=8, reaction=6.0, tohit=-40)
-    f[T + "arena"] = rk.room("EfxArena", "Effects Arena", {"out": T + "hall"})
-    f[T + "hall"] = rk.room("EfxHall", "Effects Hall", {"up": "/domains/hollow/village/square", "arena": T + "arena", "arena2": T + "arena2", "arena3": T + "arena3", "arena4": T + "arena4"}, "",
+    f[T + "arena"] = rk.rank_room("EfxArena", "Effects Arena", {"out": T + "hall"})
+    f[T + "hall"] = rk.rank_room("EfxHall", "Effects Hall", {"up": "/domains/town/square", "arena": T + "arena", "arena2": T + "arena2", "arena3": T + "arena3", "arena4": T + "arena4"}, "",
                             rk.HALL_INIT.replace("/domains/ranktest/probe", T + "probe"))
     for n in (2, 3, 4):
-        f[T + f"arena{n}"] = rk.room(f"EfxArena{n}", f"Effects Arena {n}", {"out": T + "hall"})
+        f[T + f"arena{n}"] = rk.rank_room(f"EfxArena{n}", f"Effects Arena {n}", {"out": T + "hall"})
     return f
 
 
@@ -601,7 +601,10 @@ def run(work, mudlib):
     step("interrupt", lambda: step_interrupt(w, war, mage))
     step("movement", lambda: step_movement(w, war))
     step("penalty", lambda: step_penalty(w, war, mage))
-    step("bosses", lambda: step_bosses(w, war))
+    if all(h.has(mudlib, path) for _, path, _, _, _ in BOSSES):  # the game's three bosses, where the game is in the tree
+        step("bosses", lambda: step_bosses(w, war))
+    else:
+        print("\n=== (the three bosses are the game's: not in this tree, skipped)")
     w.command("fx dice random")
     return w
 
@@ -610,13 +613,14 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-effects-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     for gone in ("crafting/launch_materials.cs", "recipes/launch.cs"):
         if os.path.exists(os.path.join(mudlib, gone)):
             os.remove(os.path.join(mudlib, gone))
     os.makedirs(os.path.join(mudlib, "domains", "efxtest"), exist_ok=True)
     for path, source in files().items():
         h.write(mudlib, path, source)
-    h.edit(mudlib, "/domains/hollow/village/square", 'Exits["south"]', f'Exits["down"] = "{T}hall";\n        Exits["south"]')
+    h.edit(mudlib, "/domains/town/square", 'Exits["north"]', f'Exits["down"] = "{T}hall";\n        Exits["north"]')
     proc, log = a.start_driver(work, mudlib)
     started = time.time()
     try:

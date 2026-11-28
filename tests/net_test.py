@@ -155,6 +155,7 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-net-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     proc = None
     try:
         # ------------------------------------------------------------------ boot 1

@@ -23,7 +23,7 @@ public class WrenLab : Room
     {
         ShortDesc = "Wren's Lab";
         LongDesc = "A cluttered workshop.";
-        Exits["out"] = "/domains/hollow/village/square";
+        Exits["out"] = "/domains/town/square";
     }
     public override void Init()
     {

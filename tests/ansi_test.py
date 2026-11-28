@@ -185,6 +185,7 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-ansi-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib, novice=True)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "atest"))
     for name, source in FILES.items():
         h.write(mudlib, A + name, source)

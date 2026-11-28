@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Quick check for area builders: does every file under mudlib/domains
-compile, pass the sandbox, and load in the driver?
+compile, pass the sandbox, and load in the driver? (And the world configuration, /world/config, if there is one.)
 
 Boots the driver on a temporary copy of the mudlib, makes a level-10 wizard,
 then `goto`s every room and `clone`s everything in an npc/, mob/ or obj/
@@ -20,12 +20,12 @@ import tempfile
 
 os.environ.setdefault("LESMUDOS_TEST_PORT", "4821")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import area_test as a  # noqa: E402
+import testlib as a  # noqa: E402
 import smoke_test as h  # noqa: E402
 
 
 def domain_files(mudlib):
-    """Every .cs file under mudlib/domains except the /domains/town demo, as mudlib paths without the extension."""
+    """Every .cs file under mudlib/domains (the demo Town too, when the tree has it), as mudlib paths without the extension."""
     found = []
     root = os.path.join(mudlib, "domains")
     for folder, _, names in os.walk(root):
@@ -33,8 +33,7 @@ def domain_files(mudlib):
             if not name.endswith(".cs") or name == "area.cs":
                 continue
             path = "/" + os.path.relpath(os.path.join(folder, name), mudlib).replace(os.sep, "/")[:-3]
-            if not path.startswith("/domains/town/"):
-                found.append(path)
+            found.append(path)
     return sorted(found)
 
 
@@ -50,11 +49,24 @@ def main():
         wiz.read_until("> ")
         wiz.command("promote " + h.SECRET)
         a.drain(wiz, 0.5)
+        if os.path.isfile(os.path.join(mudlib, "world", "config.cs")) and wanted in "/world/config":
+            text = wiz.command("update /world/config")
+            a.drain(wiz, 0.3)
+            bad = "Recompiled" not in text and "Replaced" not in text
+            print(("FAILED  " if bad else "OK      ") + "/world/config")
+            if bad:
+                failed.append("/world/config")
+                print("        " + text.strip().replace("\r\n", "\n        ")[-1500:])
         for path in domain_files(mudlib):
             if wanted not in path:
                 continue
             # Rooms are walked into; everything in an npc/, mob/ or obj/ directory is cloned.
-            is_room = not any(part in path for part in ("/npc/", "/mob/", "/obj/"))
+            # (In the demo Town, which has no such directories, a file is a room if it says it inherits /std/room.)
+            if path.startswith("/domains/town/"):
+                with open(os.path.join(mudlib, path.lstrip("/") + ".cs")) as f:
+                    is_room = "// @inherit /std/room" in f.readline()
+            else:
+                is_room = not any(part in path for part in ("/npc/", "/mob/", "/obj/"))
             text = wiz.command(("goto " if is_room else "clone ") + path)
             a.drain(wiz, 0.3)
             bad = any(w in text for w in ("Failed", "sandbox", "***", "No such file")) or (not is_room and "Cloned" not in text)

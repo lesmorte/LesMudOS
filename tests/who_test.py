@@ -21,12 +21,29 @@ import time
 
 os.environ.setdefault("LESMUDOS_TEST_PORT", "4843")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import area_test as a  # noqa: E402
+import testlib as a  # noqa: E402
 import smoke_test as h  # noqa: E402
 
 CHECKS = [0]
-SQUARE = "/domains/hollow/village/square"
-HOOD = "/domains/greenvale/oakenfell/southgate/obj/deep_hood"
+SQUARE = "/domains/town/square"
+TEST_HOOD = """// @inherit /std/armor
+public class WhoTestHood : Armor
+{
+    public override void Create()
+    {
+        Name = "Deep Traveler's Hood";
+        Ids.Add("hood"); Ids.Add("deep hood"); Ids.Add("traveler's hood"); Ids.Add("deep traveler's hood");
+        ShortDesc = "a deep traveler's hood";
+        LongDesc = "A hood made for the who test.";
+        Slot = "head"; ArmorValue = 0; ReactionMod = 0.0; Category = "light";
+        Tags.Add("light"); Tags.Add("cloth");
+        HidesFromWho = true;
+        Value = 40;
+    }
+}
+"""
+HOOD = "/domains/ctest/hood"  # a test copy of a hood that hides its wearer from the who list (the game's own one is checked where it is)
+GAME_HOOD = "/domains/greenvale/oakenfell/southgate/obj/deep_hood"
 OUTFITTER = "/domains/greenvale/oakenfell/southgate/outfitter"
 NOT_THERE = "No one by that name is in the world."
 WOLFROOM = '''// @inherit /std/room
@@ -35,8 +52,8 @@ public class WhoWolfRoom : Room
     public override void Create()
     {
         ShortDesc = "The Wolf Room"; LongDesc = "A bare room for the who test.";
-        Exits["out"] = "/domains/hollow/village/square";
-        AddSpawn("/domains/hollow/mob/who_wolf");
+        Exits["out"] = "/domains/town/square";
+        AddSpawn("/domains/ctest/who_wolf");
     }
 }
 '''
@@ -235,15 +252,15 @@ def run(work, mudlib):
     check("who: Mina's count does not", str(rows(mina.command("who"))[1]), "8")
     # the room
     out = alice.command("look")
-    check("room: a mortal's look does not list her", out, "Village Square", absent=("Nora",))
+    check("room: a mortal's look does not list her", out, "Town Square", absent=("Nora",))
     check("room: look at her is as for nothing", alice.command("look at nora"), "You see no 'nora' here.")
     check("room: look at a name that is not there is the same", alice.command("look at nosuchperson"), "You see no 'nosuchperson' here.")
     check("room: a lower wizard does not see her", mina.command("look"), absent=("Nora",))
     check("room: an equal wizard sees her", pat.command("look"), "Nora the newcomer")
     check("room: Warden sees her", warden.command("look at nora"), "Nora")
-    nora.command("south")
-    check("move: leaving is not shown to a mortal", flush(alice), absent=("Nora", "leaves"))
     nora.command("north")
+    check("move: leaving is not shown to a mortal", flush(alice), absent=("Nora", "leaves"))
+    nora.command("south")
     check("move: arriving is not shown to a mortal", flush(alice), absent=("Nora", "arrives"))
     check("move: an equal wizard saw it", heard(pat, "arrives"), "Nora arrives.")
     check("move: she is not listed after coming back", alice.command("look"), absent=("Nora",))
@@ -345,7 +362,8 @@ def run(work, mudlib):
     flush(alice)
 
     # ---- the hood ----
-    check("hood: Corwin sells it", (warden.command("goto " + OUTFITTER), warden.command("browse"))[1], "deep traveler's hood", "120")
+    if h.has(mudlib, OUTFITTER) and h.has(mudlib, GAME_HOOD):  # the game's own hood and its seller, where the game is in the tree
+        check("hood: Corwin sells it", (warden.command("goto " + OUTFITTER), warden.command("browse"))[1], "deep traveler's hood", "120")
     check("hood: Corwin talks about it", warden.command("ask corwin about hood"), "hundred and twenty")
     warden.command("goto " + SQUARE)
     check("hood: Dana is on the who list at first", str(who_has(alice, "Dana")), "Dana")
@@ -500,11 +518,13 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-who-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "ctest"), exist_ok=True)
     h.write(mudlib, "/channels/lounge", LOUNGE)
     h.write(mudlib, "/domains/ctest/wolfroom", WOLFROOM)
-    h.write(mudlib, "/domains/hollow/mob/who_wolf", WOLF)
-    h.edit(mudlib, SQUARE, 'Exits["south"] = "/domains/hollow/village/tavern";', 'Exits["south"] = "/domains/hollow/village/tavern";\n        Exits["wolves"] = "/domains/ctest/wolfroom";')
+    h.write(mudlib, "/domains/ctest/who_wolf", WOLF)
+    h.write(mudlib, HOOD, TEST_HOOD)
+    h.edit(mudlib, SQUARE, 'Exits["north"] = "/domains/town/tavern";', 'Exits["north"] = "/domains/town/tavern";\n        Exits["wolves"] = "/domains/ctest/wolfroom";')
     patch_player(mudlib)
     save_dir_fixtures(work)
     box = [None, None]

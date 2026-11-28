@@ -26,7 +26,7 @@ def gate(n, k):
     return f'''// @inherit /std/room
 public class WrenGate{n} : Room
 {{
-    public override void Create() {{ ShortDesc = "Gate {n}"; LongDesc = "x"; Exits["out"] = "/domains/hollow/village/square"; for (var i = 0; i < {k}; i++) {{ }} }}
+    public override void Create() {{ ShortDesc = "Gate {n}"; LongDesc = "x"; Exits["out"] = "/domains/town/square"; for (var i = 0; i < {k}; i++) {{ }} }}
 }}
 '''
 
@@ -46,14 +46,14 @@ def main():
         d = g.dump("wren")
         moved, marked = f"Gate {n[0]}" in g.wren.command("look") or f"g{n[0]}" in d, "workshop=True" in d
         if moved and leave:
-            g.wren.command("goto /domains/hollow/village/square")
+            g.wren.command("goto /domains/town/square")
             time.sleep(0.3)
         return moved, marked, after != before
 
     try:
         g.setup_people()
         g.chief.command("clone /domains/rt/relic")
-        g.chief.command("goto /domains/hollow/village/square")
+        g.chief.command("goto /domains/town/square")
         g.chief.command("give relic to wren")          # both saved: wren's save file holds the relic
         g.chief.command("clone /domains/rt/probe")
         lo, hi = 0, 5_000_000
@@ -70,7 +70,7 @@ def main():
         print(g.pat.command("get relic").strip()[:60])
         r = attempt(lo - 15, leave=False)
         print(f"burn {lo - 15}: moved={r[0]} marked={r[1]} checkpoint written={r[2]}")
-        g.wren.command("goto /domains/hollow/village/square")  # the restore, from the stale checkpoint
+        g.wren.command("goto /domains/town/square")  # the restore, from the stale checkpoint
         time.sleep(1)
         wd, pd = g.dump("wren"), g.dump("pat")
         print("   ", wd.strip()[:220])

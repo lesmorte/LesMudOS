@@ -26,9 +26,9 @@ import time
 os.environ.setdefault("LESMUDOS_TEST_PORT", "5062")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_test as h  # noqa: E402
-import area_test as a  # noqa: E402
-import rank_test as rk  # noqa: E402
-import balance_sim as sim  # noqa: E402
+import testlib as a  # noqa: E402
+import testlib as rk  # noqa: E402
+import testlib as sim  # noqa: E402
 
 T = "/domains/ctltest/"
 check = h.check
@@ -201,8 +201,8 @@ def test_files():
     f[T + "c5"] = creature("CtlC5", "c5", 5, "", 'Attributes["insight"] = 14;')
     f[T + "c10"] = creature("CtlC10", "c10", 10, "", 'Attributes["insight"] = 20;')
     f[T + "c10r"] = creature("CtlC10R", "c10r", 10, "", 'Attributes["resolve"] = 11;')
-    f[T + "arena"] = rk.room("CtlArena", "Control Arena", {"out": T + "hall"})
-    f[T + "hall"] = rk.room("CtlHall", "Control Hall", {"up": "/domains/hollow/village/square", "arena": T + "arena"}, "",
+    f[T + "arena"] = rk.rank_room("CtlArena", "Control Arena", {"out": T + "hall"})
+    f[T + "hall"] = rk.rank_room("CtlHall", "Control Hall", {"up": "/domains/town/square", "arena": T + "arena"}, "",
                             rk.HALL_INIT.replace("/domains/ranktest/probe", T + "probe"))
     return f
 
@@ -572,13 +572,14 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-control-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    h.use_town(mudlib)
     for gone in ("crafting/launch_materials.cs", "recipes/launch.cs"):
         if os.path.exists(os.path.join(mudlib, gone)):
             os.remove(os.path.join(mudlib, gone))
     os.makedirs(os.path.join(mudlib, "domains", "ctltest"), exist_ok=True)
     for path, source in test_files().items():
         h.write(mudlib, path, source)
-    h.edit(mudlib, "/domains/hollow/village/square", 'Exits["south"]', f'Exits["down"] = "{T}hall";\n        Exits["south"]')
+    h.edit(mudlib, "/domains/town/square", 'Exits["north"]', f'Exits["down"] = "{T}hall";\n        Exits["north"]')
     proc, log = a.start_driver(work, mudlib)
     started = time.time()
     try:

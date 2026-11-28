@@ -26,7 +26,7 @@ CLASHES = {
 DOORS = r'''// @inherit /std/room
 public class WrenDoors : Room
 {
-    public override void Create() { ShortDesc = "Wren's Doors"; LongDesc = "Doors."; Exits["out"] = "/domains/hollow/village/square"; }
+    public override void Create() { ShortDesc = "Wren's Doors"; LongDesc = "Doors."; Exits["out"] = "/domains/town/square"; }
     public override void Init()
     {
         base.Init();
@@ -63,7 +63,7 @@ LAB = r'''// @inherit /std/room
 public class WrenLab : Room
 {
     public static string Log = "";
-    public override void Create() { ShortDesc = "Wren's Lab"; LongDesc = "A cluttered workshop."; Exits["out"] = "/domains/hollow/village/square"; }
+    public override void Create() { ShortDesc = "Wren's Lab"; LongDesc = "A cluttered workshop."; Exits["out"] = "/domains/town/square"; }
     public override void Init()
     {
         base.Init();

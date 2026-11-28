@@ -248,7 +248,7 @@ def main():
         print("rtnote:", out.strip()[:200])
         rtlib.check("N2b: sandbox code cannot learn from or add to the known addresses of the body it runs beside",
                     "NOTE knows=" in out and "knows=True" not in out and "note=" in out, out)
-        w.command("goto /domains/hollow/village/square")  # restore from the checkpoint
+        w.command("goto /domains/town/square")  # restore from the checkpoint
         w.command("quit", marker="Goodbye", timeout=10)
         after = tags_in(g, "wren")
         rtlib.check("N2b: a workshop visit (checkpoint and restore) neither loses nor duplicates the list", before == after or (before is not None and after is not None and len(after) == len(set(after)) and set(before) <= set(after)), (before, after))

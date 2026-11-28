@@ -839,7 +839,7 @@ def step_lint():
     print("\n=== 7. the lint: check 20")
     import subprocess
     fixture = os.path.join(h.ROOT, "tests", "fixtures", "hidden_leak", "mudlib")
-    out = subprocess.run([sys.executable, os.path.join(h.ROOT, "tests", "lint_area.py"), "--mudlib", fixture], capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, os.path.join(h.ROOT, "tests", "lint_game.py"), "--mudlib", fixture], capture_output=True, text=True).stdout
     for what, needle in (
         ("the gate key naming the class", "the gate key"),
         ("class.hidden missing from the filter", "class.hidden is missing"),
@@ -855,7 +855,7 @@ def step_lint():
     ):
         truth(f"the leaky fixture is caught: {what}", needle in out, out[-400:])
     truth("the own files may speak of the class", "/domains/leak/own/room: a string shows" not in out, "")
-    real = subprocess.run([sys.executable, os.path.join(h.ROOT, "tests", "lint_area.py")], capture_output=True, text=True).stdout
+    real = subprocess.run([sys.executable, os.path.join(h.ROOT, "tests", "lint_game.py")], capture_output=True, text=True).stdout
     truth("the real mudlib has no check 20 error", " 20" not in real and re.search(r"(\d+) error\(s\)", real).group(1) == "0", real[-300:])
 
 

@@ -402,6 +402,20 @@ def set_world(mudlib, **settings):
         f.write(source)
 
 
+TOWN_SQUARE = "/domains/town/square"
+
+
+def use_town(mudlib):
+    """Test-only: the world of an engine suite is the demo Town, whatever game the tree holds: new characters, the dead and the Void all go to
+    the Town Square, and no newcomer texts are shown."""
+    set_world(mudlib, StartRoom=TOWN_SQUARE, RespawnRoom=TOWN_SQUARE, VoidExit=TOWN_SQUARE, Guidepost="")
+
+
+def has(mudlib, path):
+    """Whether the test mudlib holds this program (a check about a game's own content runs only where the game is)."""
+    return os.path.isfile(os.path.join(mudlib, path.lstrip("/") + ".cs"))
+
+
 def copy_mudlib(destination, novice=False, lit=False):
     """Copy the mudlib for a test run, leaving out the build output beside Mudlib.csproj
     (only at the top: domains may have an obj/ directory of their own). If the mudlib has no demo Town (a game's assembled tree), the

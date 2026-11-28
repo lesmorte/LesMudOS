@@ -60,7 +60,7 @@ def main():
         print(f"pat's slowest look among eight, with sixty spinners: {worst:.2f}s")
         rtlib.check("F1b share: a wizard's heartbeats cannot hold the game for more than its share", worst < 2.5, f"{worst:.2f}s")
         rtlib.check("F1b share: the driver is running", g.alive())
-        g.wren.command("goto /domains/hollow/village/square", timeout=60)  # the spinners go with the restore
+        g.wren.command("goto /domains/town/square", timeout=60)  # the spinners go with the restore
         time.sleep(3)
 
         g.wren.command("goto /wiz/wren/lab")
