@@ -202,6 +202,8 @@ python3 tests/ansi_test.py             colour and command highlighting
 python3 tests/control_test.py          the control rule and saving throws;  effects_test.py  binding effects
 ```
 
+`control_test` and `effects_test` drive characters of a game's callings (a warrior, a mage and its bolt): on the demo world alone they say SKIPPED and pass; they run in a game's assembled tree. (Giving them callings of their own is still to do.)
+
 These suites need only the engine and the demo Town, and run unchanged in a game's assembled tree (the Town is kept there for them, under `tests/fixtures/demo-world`). A game's own suites import `smoke_test` and `testlib` from the engine.
 
 ## Deploying

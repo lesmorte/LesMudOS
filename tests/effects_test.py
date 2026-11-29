@@ -614,6 +614,13 @@ def main():
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
     h.use_town(mudlib)
+    # This suite drives characters of a game's callings (a warrior, a mage and its bolt): the demo world has only one plain calling.
+    # Without them it is skipped (exit status 0, and it says so); it runs in a game's assembled tree (docs/GAMES.md, "Tests").
+    missing = [p for p in ("/classes/warrior", "/classes/mage", "/skills/arcane_bolt") if not h.has(mudlib, p)]
+    if missing:
+        shutil.rmtree(work, ignore_errors=True)
+        print("SKIPPED: this suite needs " + ", ".join(missing) + " (a game's callings), which this tree does not have")
+        return 0
     for gone in ("crafting/launch_materials.cs", "recipes/launch.cs"):
         if os.path.exists(os.path.join(mudlib, gone)):
             os.remove(os.path.join(mudlib, gone))
