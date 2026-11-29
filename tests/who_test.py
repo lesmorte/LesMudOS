@@ -364,7 +364,8 @@ def run(work, mudlib):
     # ---- the hood ----
     if h.has(mudlib, OUTFITTER) and h.has(mudlib, GAME_HOOD):  # the game's own hood and its seller, where the game is in the tree
         check("hood: Corwin sells it", (warden.command("goto " + OUTFITTER), warden.command("browse"))[1], "deep traveler's hood", "120")
-    check("hood: Corwin talks about it", warden.command("ask corwin about hood"), "hundred and twenty")
+    if h.has(mudlib, OUTFITTER):  # the game's seller, where the game is in the tree
+        check("hood: Corwin talks about it", warden.command("ask corwin about hood"), "hundred and twenty")
     warden.command("goto " + SQUARE)
     check("hood: Dana is on the who list at first", str(who_has(alice, "Dana")), "Dana")
     check("hood: she gets one", dana.command("hoodme"), "hood")
@@ -455,7 +456,8 @@ def run(work, mudlib):
     wizard_row = table(warden.command("all-players pia"))
     check("all-players: a wizard's level is shown", wizard_row[0] if wizard_row else "", " 9 ")
     allnames = warden.command("all-players " + "oldie")
-    check("all-players: an old save shows 'before records began'", allnames, "Oldie", "Warrior", "before records began", "2023-11-14")
+    # (the calling column names the saved calling only where the game has that calling: "Warrior" in a game's tree, "-" in the demo world)
+    check("all-players: an old save shows 'before records began'", allnames, "Oldie", "Warrior" if h.has(mudlib, "/classes/warrior") else "-", "before records began", "2023-11-14")
     check("all-players: an old save is not in the game", table(allnames)[0], absent=("yes",))
     # sorting
     first = warden.command("all-players")
