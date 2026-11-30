@@ -508,6 +508,8 @@ public class EventService : MudObject
             if (d.Once) ledger.Call<bool>("MarkDone", nm, key);
             chron.Call("AddContribution", nm, ess, entryId > 0);
             var award = d.Renown + (first ? d.RenownFirst : 0) + bonus;
+            // One line, to the character who earned it and to nobody else, at the moment it happens: a Chronicle entry used to be written in silence.
+            if (entryId > 0) Later(p, $"The Chronicle will remember it: {headline.Replace("{", "{{")}." + (award > 0 ? $" (Renown +{award})" : "") + "\n");
             if (award > 0) Announce(p, ledger.Call<List<string>>("Award", nm, award, d.Id), room, depth);
             if (d.Discovery) CheckRegions(p, nm, d.Id + "|" + subject);
         }
