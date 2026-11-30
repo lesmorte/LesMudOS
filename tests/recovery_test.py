@@ -49,7 +49,6 @@ public class RecProbe : Thing
             case "slow": Find(w[2])!.Call("AddEffect", "rectest", "Slow", 300, "", 1.5, 0); Write("REC slowed\n"); return true;
             case "hurt": Find(w[2])!.Call("ApplyDamage", int.Parse(w[3]), (ObjectRef?)null); Write("REC hurt\n"); return true;
             case "kill": Find(w[2])!.Call("Die", (ObjectRef?)null); Write("REC killed\n"); return true;
-            case "clean": foreach (var c in AllInventory(room).Where(x => x.IsAlive && x.Call<bool>("IsCorpse")).ToList()) c.Call("Vanish"); Write("REC cleaned\n"); return true;
             case "state":
             {
                 var o = Find(w[2]);
@@ -126,10 +125,11 @@ def files():
         T + "rat": creature("RecRat", "rat"),
         T + "helper": creature("RecHelper", "helper"),
         T + "chief": CHIEF,
+        T + "penrat": creature("RecPenRat", "rat", extra="GoldMin = 1; GoldMax = 1;", body="    public int CorpseSeconds { get; set; } = 3;\n"),   # it leaves a coin, so its corpse is not empty and rots after 3 seconds
         T + "stubborn": creature("RecStubborn", "stubborn", extra="NoRecovery = true;"),
         T + "hall": room_source("RecHall", "Recovery Hall", {"up": "/domains/town/square", "arena": T + "arena", "pen": T + "pen"}, init=HALL_INIT),
         T + "arena": room_source("RecArena", "Recovery Arena", {"out": T + "hall"}),
-        T + "pen": room_source("RecPen", "Recovery Pen", {"out": T + "hall"}, f'        AddSpawn("{T}rat");\n'),
+        T + "pen": room_source("RecPen", "Recovery Pen", {"out": T + "hall"}, f'        AddSpawn("{T}penrat");\n'),
     }
 
 
@@ -177,6 +177,20 @@ def clear_arena(p):
             time.sleep(0.3)
 
 
+def step_pen(o, ob):
+    print("\n=== respawning still works")
+    o.command("rec tele pen")
+    wait([ob], 7)
+    check("the pen holds its spawned creature", str(count(o, "rat", "pen")), "1")
+    rec(o, "hurt pen rat 100")
+    rec(o, "kill pen rat")
+    check("while its corpse lies there nothing replaces it (as before)", str(count(o, "rat", "pen")), "0")
+    wait([ob], 12)
+    check("once the corpse has crumbled, the room's reset brings a new one", str(count(o, "rat", "pen")), "1")
+    check("... that is whole", str(state(o, "rat", "pen").get("whole")), "True")
+    o.command("rec tele hall")
+
+
 def run(work):
     p = h.Client("recpat")
     p.read_until("> ")
@@ -187,6 +201,13 @@ def run(work):
     a.drain(p, 0.4)
     a.drain(o, 0.4)
     o.command("rec tele arena")
+
+    if os.environ.get("REC_ONLY") == "pen":   # a quick run of the respawn check only
+        ob = h.Client("recwatch")
+        ob.read_until("> ")
+        ob.command("down")
+        step_pen(o, ob)
+        return o
 
     # ---- 1. a wounded, drained, slowed creature left alone ----
     print("\n=== a wounded creature left alone for more than 20 seconds is whole again")
@@ -301,19 +322,7 @@ def run(work):
     check("a creature with NoRecovery is still wounded", str(s["vit"]), "500")
     clear_arena(o)
 
-    print("\n=== respawning still works")
-    o.command("rec tele pen")
-    wait([ob], 7)
-    check("the pen holds its spawned creature", str(count(o, "rat", "pen")), "1")
-    rec(o, "hurt pen rat 100")
-    rec(o, "kill pen rat")
-    wait([ob], 7)
-    check("its corpse still lies there, so nothing replaces it yet (as before)", str(count(o, "rat", "pen")), "0")
-    rec(o, "clean pen")
-    wait([ob], 7)
-    check("once the corpse is gone, the room's reset brings a new one", str(count(o, "rat", "pen")), "1")
-    check("... that is whole", str(state(o, "rat", "pen").get("whole")), "True")
-    o.command("rec tele hall")
+    step_pen(o, ob)
     return o
 
 
