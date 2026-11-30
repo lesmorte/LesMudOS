@@ -331,20 +331,20 @@ public class Trainer : Shopkeeper
 
     // ---- Asking a trainer what it teaches ----
 
-    /// <summary>The words players use for "what can you teach me": they reach the trainer's answer about training when it has no topic of its own for the word.</summary>
+    /// <summary>The words players use for "what can you teach me": they always reach the trainer's answer about training.</summary>
     private static readonly string[] LessonWords = { "spells", "spell", "skills", "skill", "lessons", "lesson" };
 
     /// <summary>The topic words that make up a trainer's answer about what it teaches, tried in this order.</summary>
-    private static readonly string[] TrainingTopics = { "training", "ranks", "train" };
+    private static readonly string[] TrainingTopics = { "ranks", "train", "training" };
 
     /// <summary>
-    /// A trainer of skill ranks answers "ask about spells" (or spell, skills, skill, lessons, lesson) with its answer about training, unless it has
-    /// a topic of its own for that very word. A trainer with no such answer is asked as before.
+    /// A trainer of skill ranks answers "ask about spells" (or spell, skills, skill, lessons, lesson) with its answer about training, whatever other
+    /// topics it has: every trainer gives the same kind of answer to the same question. A trainer with no answer about training is asked as before.
     /// </summary>
     public override string? Ask(ObjectRef who, string topic)
     {
         var word = (topic ?? "").ToLowerInvariant().Trim();
-        if ((callings.Count > 0 || offers.Count > 0) && LessonWords.Contains(word) && !HasTopic(word))
+        if ((callings.Count > 0 || offers.Count > 0) && LessonWords.Contains(word))
             foreach (var key in TrainingTopics)
                 if (HasTopic(key)) return base.Ask(who, key);
         return base.Ask(who, topic ?? "");
