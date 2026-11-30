@@ -269,11 +269,12 @@ public abstract class Skill : MudObject
     public string Line(double delaySeconds) => LineAt(delaySeconds, 1);
 
     /// <summary>The line the skills list shows at a rank: name and rank, cost and time, the summary.</summary>
-    public string LineAt(double delaySeconds, int rank)
+    public string LineAt(double delaySeconds, int rank) => LineWith(delaySeconds, rank, QueryEnduranceCostAt(rank), QueryFocusCostAt(rank));
+
+    /// <summary>The same line with the costs this user will really be charged (after the reductions of their traits), which the skills list shows.</summary>
+    public string LineWith(double delaySeconds, int rank, int endurance, int focus)
     {
         var cost = new List<string>();
-        var endurance = QueryEnduranceCostAt(rank);
-        var focus = QueryFocusCostAt(rank);
         if (endurance > 0) cost.Add($"{endurance} Endurance");
         if (focus > 0) cost.Add($"{focus} Focus");
         var timing = Kind == "trait" ? "" : $" [{(cost.Count == 0 ? "free" : string.Join(", ", cost))}; " +

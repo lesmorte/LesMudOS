@@ -75,6 +75,17 @@ public abstract class Room : MudObject
 
     private const string SearchDaemon = "/secure/search";
 
+    /// <summary>A sentence of the room's description (and the words of a detail) that hints at a hidden thing, and stops once that thing is found or gone.</summary>
+    private sealed class SearchHint
+    {
+        public string Thing = "";
+        public string Sentence = "";
+        public List<string> Names = new();
+        public string After = "";
+    }
+
+    private readonly List<SearchHint> searchHints = new();
+
     private sealed class DoorInfo
     {
         public string Name = "door";
@@ -265,6 +276,37 @@ public abstract class Room : MudObject
         => hiddenThings[id] = new Hidden { Kind = "clue", Id = id, Difficulty = Math.Max(0, difficulty), Names = Names(names), FoundLine = foundLine, ReadNames = Names(readNames), Text = text };
 
     /// <summary>
+    /// A hint at a hidden thing that goes away once the thing is found. sentence is a sentence of this room's LongDesc, written there as usual
+    /// (the lint reads the description); a character for whom the thing is found, taken or gone is shown the description without it. thing says which
+    /// thing: a hidden exit's direction ("north"), the id of a HideClue, HideNode or HideItem ("tally"), or the file of a hidden find ("/domains/x/purse").
+    /// detailNames and detailAfter, optional, name the room's details that give the hint away (AddDetail keys): those who are past the hint read detailAfter
+    /// there instead of the original text. A hidden exit stops at the finding; a clue or a node when this character has found it; a once-per-reset item
+    /// while it has been taken; a hidden find when it is no longer hidden from this character (found, or taken from). Wizards always see the hint.
+    /// </summary>
+    protected void AddHint(string thing, string sentence, string detailNames = "", string detailAfter = "")
+        => searchHints.Add(new SearchHint { Thing = thing, Sentence = sentence, Names = Names(detailNames), After = detailAfter });
+
+    /// <summary>Is this character past the hint: the hidden thing it points at is found, taken or gone for them? Never for a wizard, and never for anyone but a player character.</summary>
+    private bool HintSpent(SearchHint hint, ObjectRef? viewer)
+    {
+        if (viewer == null || !viewer.IsAlive || !viewer.Call<bool>("IsPlayerCharacter") || viewer.Call<int>("QueryWizLevel") >= 1) return false;
+        if (hidden.ContainsKey(hint.Thing)) return Found(viewer, hint.Thing);
+        if (hiddenThings.TryGetValue(hint.Thing, out var thing)) return thing.Kind == "item" ? thing.Taken : FoundThing(viewer, thing.Id);
+        var find = AllInventory().FirstOrDefault(o => o.IsAlive && o.ProgramPath == hint.Thing && o.Call<int>("QuerySearchDifficulty") > 0);
+        return find == null || !find.Call<bool>("QueryHiddenFrom", viewer);
+    }
+
+    /// <summary>The description for this viewer: the room's own, less the sentences of the hints they are past.</summary>
+    private string DescriptionFor(ObjectRef? viewer)
+    {
+        var text = LongDesc;
+        foreach (var hint in searchHints)
+            if (hint.Sentence != "" && text.Contains(hint.Sentence) && HintSpent(hint, viewer))
+                text = text.Contains(" " + hint.Sentence) ? text.Replace(" " + hint.Sentence, "") : text.Replace(hint.Sentence, "").TrimStart();
+        return text;
+    }
+
+    /// <summary>
     /// THE SITUATIONAL MODIFIER OF A SEARCH. Added to the searcher's bonus for every hidden thing of this room that a search rolls for (+1 is 5 percentage
     /// points). Does nothing here: a room, or a rule such as the dark, overrides it to make searching here harder (a negative number) or easier. byFeel is true
     /// for a thing that is found by touch or smell (HideItem and HideNode's byFeel, a find's ByFeel), which the dark does not hide. Called once per thing per search
@@ -423,7 +465,11 @@ public abstract class Room : MudObject
 
     public virtual string? QueryDetail(string name)
     {
-        var text = details.GetValueOrDefault(Names(name).FirstOrDefault() ?? "") ?? DoorDetail(name);
+        var key = Names(name).FirstOrDefault() ?? "";
+        var text = details.GetValueOrDefault(key) ?? DoorDetail(name);
+        if (text != null && searchHints.Count > 0 && ThisPlayer() is { } looker)
+            foreach (var hint in searchHints)
+                if (hint.After != "" && hint.Names.Contains(key) && HintSpent(hint, looker)) { text = hint.After; break; }
         if (text != null && gateDetails.Count > 0 && gateDetails.Contains(Names(name).FirstOrDefault() ?? "") && ThisPlayer() is { } who)
             foreach (var gate in gates.Values)
                 if (LoadObject("/secure/hidden").Call<string>("GateLine", who, gate.Key, "look") is { Length: > 0 } extra) text += "\n" + extra;
@@ -909,7 +955,7 @@ public abstract class Room : MudObject
         var lightState = QueryLightState();
         if (lightState == "dark") return DarkLook(viewer);
         // The room name is a title; every exit is a command the player can type.
-        text.Append("{title}").Append(ShortDesc).Append("{/}\n").Append(LongDesc).Append('\n');
+        text.Append("{title}").Append(ShortDesc).Append("{/}\n").Append(DescriptionFor(viewer)).Append('\n');
         var detailed = viewer != null && viewer.Call<double>("QueryMod", "exit_detail") > 0;
         var wizard = viewer != null && viewer.Call<int>("QueryWizLevel") >= 1;
         // Hidden exits are listed for a character who has found them; a wizard sees all of them, marked.

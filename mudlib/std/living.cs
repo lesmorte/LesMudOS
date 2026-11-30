@@ -1949,6 +1949,20 @@ public abstract class Living : Thing
     }
 
     /// <summary>
+    /// The Focus this creature is really charged for a skill at the rank it holds: the skill's cost, less the reduction its traits give spells
+    /// (spell_cost_pct), at least 1. Casting, the check before it and the skills list all read this one number.
+    /// </summary>
+    public int QueryFocusCharge(ObjectRef skill)
+    {
+        var focus = skill.Call<int>("QueryFocusCostFor", Self);
+        if (skill.Call<string>("QueryKind") == "spell" && focus > 0) focus = Math.Max(1, (int)Math.Round(focus * (1 + QueryMod("spell_cost_pct") / 100.0), MidpointRounding.AwayFromZero));
+        return focus;
+    }
+
+    /// <summary>The Endurance this creature is really charged for a skill at the rank it holds. No trait reduces it today; the casting and the list ask here so that one that did would show.</summary>
+    public int QueryEnduranceCharge(ObjectRef skill) => skill.Call<int>("QueryEnduranceCostFor", Self);
+
+    /// <summary>
     /// Use a skill or spell as an action on the clock. The skill file supplies the numbers (Preparation, Recovery, the costs,
     /// the attack modifiers). Returns a refusal, or null if the action began or was queued. Costs are paid when it begins.
     /// </summary>
@@ -1960,9 +1974,8 @@ public abstract class Living : Thing
         var isSpell = skill.Call<string>("QueryKind") == "spell";
         if (isSpell && QueryMod("nospell") > 0) return "You cannot cast spells like this.";
         // Every number comes from the skill at the rank this creature holds (docs/specs/skill-ranks.md): the skill's one helper reads it.
-        var enduranceCost = skill.Call<int>("QueryEnduranceCostFor", Self);
-        var focusCost = skill.Call<int>("QueryFocusCostFor", Self);
-        if (isSpell && focusCost > 0) focusCost = Math.Max(1, (int)Math.Round(focusCost * (1 + QueryMod("spell_cost_pct") / 100.0), MidpointRounding.AwayFromZero));
+        var enduranceCost = QueryEnduranceCharge(skill);
+        var focusCost = QueryFocusCharge(skill);
         var isAttack = skill.Call<bool>("QueryIsAttack");
         var action = new CombatAction
         {

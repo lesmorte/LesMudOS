@@ -154,6 +154,13 @@ public class Npc : Living
         return line == null ? $"{Name} has nothing to say to you." : Speech(line);
     }
 
+    /// <summary>Does one of this NPC's topics have exactly this word among its keys?</summary>
+    protected bool HasTopic(string word)
+    {
+        word = (word ?? "").ToLowerInvariant().Trim();
+        return word != "" && topicKeys.Any(keys => keys.Split(',').Any(k => k.Trim() == word));
+    }
+
     /// <summary>Called by the "ask" command.</summary>
     public virtual string? Ask(ObjectRef who, string topic)
     {

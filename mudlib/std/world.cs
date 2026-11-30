@@ -18,7 +18,7 @@ public class World : MudObject
     /// <summary>Where a dead character wakes. "" = the start room.</summary>
     protected string RespawnRoom = "";
     /// <summary>What a dead character is told on waking there ({lost} is the healer's fee in gold).</summary>
-    protected string RespawnText = "You wake, bruised but alive. Recovering costs you {lost} gold.\n";
+    protected string RespawnText = "You wake, bruised but alive. Recovering costs you {lost} gold. Your belongings lie on your corpse in {room}.\n";
     /// <summary>The Void's way out (where objects wait while their room is rebuilt). "" = the start room.</summary>
     protected string VoidExit = "";
     /// <summary>Rooms and objects of the world loaded at boot, after the engine's own daemons.</summary>

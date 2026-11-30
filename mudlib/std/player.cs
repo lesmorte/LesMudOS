@@ -558,7 +558,7 @@ public class Player : Adventurer
             Write("Ranks: every skill and spell with a command word has ranks, I, II, III and on. A higher rank is stronger and costs a\n" +
                   "little more; the command word stays the same. Rank II needs level 5, rank III level 10, IV level 15, V level 20.\n" +
                   (WorldConfig().Call<string>("QueryHelpRanks") is { Length: > 0 } where ? where :
-                  "A rank is bought with gold from a trainer of your calling. At a trainer, {cmd}ranks{/} shows what you can learn, the price\n" +
+                  "A rank is bought with gold from a trainer of your calling. At a trainer, {cmd}ranks{/} shows what you can learn ({cmd}lessons{/} does the same), the price\n" +
                   "and anything else a rank asks (some ask for creatures slain, a quest done or a standing with a faction);\n") +
                   "{cmd}train{/} SKILL buys the next rank. Ranks cannot be skipped. {cmd}skills{/} shows your rank in each and the next rank's level.\n");
             return true;
@@ -595,7 +595,7 @@ public class Player : Adventurer
             "Commands: {cmd}look{/} [at THING], {cmd}say{/} TEXT, {cmd}get{/} [N|all] THING, {cmd}drop{/} [N|all] THING, {cmd}inventory{/} ({cmd}i{/}),\n" +
             "          {cmd}who{/} (who is in the game; idle players are marked), {cmd}title{/} TEXT, {cmd}password{/}, {cmd}save{/}, {cmd}quit{/}, {cmd}ansi{/} [on|off], {cmd}time{/} [-timezone [ZONE|REGION|none]] (your own time zone), {cmd}charset{/} [ascii|utf8] (or {cmd}ascii{/} [on|off]: plain 7-bit characters if the boxes of {cmd}score{/} look wrong), {cmd}verbose{/} [on|off], {cmd}prompt{/} [TEXT|default|off], {cmd}sync{/} TOKEN (a client aid: answers [sync TOKEN]), and the exits of the room you are in.\n" +
             "          Objects nearby add their own verbs (try the lantern and the cat).\n" +
-            "Fighting:  {cmd}kill{/} (or {cmd}attack{/}) TARGET, {cmd}flee{/} [DIRECTION], {cmd}consider{/} TARGET, {cmd}vitality{/}, {cmd}score{/} ({cmd}sc{/}), {cmd}stats{/} (only the numbers), {cmd}improve{/} [ATTRIBUTE] (place attribute points),\n" +
+            "Fighting:  {cmd}kill{/} (or {cmd}attack{/}) TARGET, {cmd}flee{/} [DIRECTION], {cmd}consider{/} TARGET, {cmd}vitality{/}, {cmd}score{/} ({cmd}sc{/}), {cmd}exp{/} (experience, and what the next level needs; also {cmd}xp{/}), {cmd}stats{/} (only the numbers), {cmd}improve{/} [ATTRIBUTE] (place attribute points),\n" +
             "           {cmd}skills{/} (your skills, spells and traits; each skill has its own command word),\n" +
             "           {cmd}stop{/} (cancel a potion, meal or skill you queued while recovering)\n" +
             "           A bow in your hands gives you a head start when you choose the fight: the target's first action waits two seconds more (never when a creature attacks you first).\n" +

@@ -35,12 +35,18 @@ public class Trainer : Shopkeeper
         if (lessons.Count > 0)
         {
             AddAction("lessons", CmdLessons);
+            AddAction("lesson", CmdLessons);
             AddAction("learn", CmdLearn);
         }
         if (callings.Count > 0 || offers.Count > 0)
         {
             AddAction("ranks", CmdRanks);
             AddAction("train", CmdTrain);
+            if (lessons.Count == 0)
+            {
+                AddAction("lessons", CmdRanks); // players say "lessons" for what a trainer can teach
+                AddAction("lesson", CmdRanks);
+            }
         }
     }
 
@@ -64,6 +70,7 @@ public class Trainer : Shopkeeper
         if (!any) text.Append("  nothing at the moment.\n");
         else text.Append("Type {cmd}learn{/} NAME.\n");
         Write(text.ToString());
+        if (callings.Count > 0 || offers.Count > 0) CmdRanks(args); // a trainer of both: the skill ranks follow the recipes
         return true;
     }
 
@@ -251,7 +258,7 @@ public class Trainer : Shopkeeper
             if (state.Count > 0 && state.Skip(1).Any(l => l.Contains("nobody keeps that account yet")))
                 text.Append($"          {Name} says: \"There is no one to vouch for that yet. When there is, I will know.\"\n");
         }
-        text.Append("The gold is always paid. Type {cmd}train{/} SKILL to learn the next rank.\n");
+        text.Append("The gold is always paid. Type {cmd}train{/} SKILL to learn the next rank. ({cmd}lessons{/} shows this list again.)\n");
         if (ElsewhereLine != "") text.Append(ElsewhereLine + "\n");
         Write(text.ToString());
         return true;
@@ -265,7 +272,7 @@ public class Trainer : Shopkeeper
         if (calling == null) return false;
         if (calling == "") { Write(refusal + "\n"); return true; }
         var key = args.Trim().ToLowerInvariant();
-        if (key == "") { NotifyFail("Train what? Type {cmd}ranks{/} to see what is taught here."); return false; }
+        if (key == "") return CmdRanks(""); // nothing named: what is taught here
         if (who.Call<bool>("QueryInCombat")) { Write("Not while you are fighting.\n"); return true; }
         var list = OffersFor(calling);
         // The skill by its command word, its id, or its name (any rank's name), or the start of one.
@@ -320,6 +327,27 @@ public class Trainer : Shopkeeper
         Write($"You pay {Name} {offer.Price} gold. {Name} works with you until it comes right.\nYou have learned {{cmd}}{name}{{/}}. It answers to {{cmd}}{skill.Call<string>("QueryCommand")}{{/}}, as before.\n");
         Say($"{Name} teaches {who.Call<string>("QueryName")} {name}.\n");
         return true;
+    }
+
+    // ---- Asking a trainer what it teaches ----
+
+    /// <summary>The words players use for "what can you teach me": they reach the trainer's answer about training when it has no topic of its own for the word.</summary>
+    private static readonly string[] LessonWords = { "spells", "spell", "skills", "skill", "lessons", "lesson" };
+
+    /// <summary>The topic words that make up a trainer's answer about what it teaches, tried in this order.</summary>
+    private static readonly string[] TrainingTopics = { "training", "ranks", "train" };
+
+    /// <summary>
+    /// A trainer of skill ranks answers "ask about spells" (or spell, skills, skill, lessons, lesson) with its answer about training, unless it has
+    /// a topic of its own for that very word. A trainer with no such answer is asked as before.
+    /// </summary>
+    public override string? Ask(ObjectRef who, string topic)
+    {
+        var word = (topic ?? "").ToLowerInvariant().Trim();
+        if ((callings.Count > 0 || offers.Count > 0) && LessonWords.Contains(word) && !HasTopic(word))
+            foreach (var key in TrainingTopics)
+                if (HasTopic(key)) return base.Ask(who, key);
+        return base.Ask(who, topic ?? "");
     }
 
     public override string Stat() => base.Stat() + $"  Trainer: {string.Join(", ", lessons.Select(l => l.Id + " " + l.Price))}" +

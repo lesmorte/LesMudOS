@@ -789,7 +789,7 @@ public abstract class Adventurer : QuestJournal
         var delay = (QueryReaction() + skill.Call<double>("QueryReactionMod") + skill.Call<double>("QueryRecovery")) * 2;
         var id = skill.Call<string>("QueryId") ?? "";
         var rank = QuerySkillRank(id);
-        var line = skill.Call<string>("LineAt", delay, Math.Max(1, rank)) ?? "";
+        var line = skill.Call<string>("LineWith", delay, Math.Max(1, rank), QueryEnduranceCharge(skill), QueryFocusCharge(skill)) ?? "";
         if (QuerySkillWaitLeft(id) is > 0 and var waitLeft) line += $" (you may cast it again in {waitLeft} second{(waitLeft == 1 ? "" : "s")})";
         if (!skill.Call<bool>("QueryHasRanks") || rank < 1) return line;
         var next = rank + 1;
@@ -803,9 +803,8 @@ public abstract class Adventurer : QuestJournal
     {
         var isSpell = skill.Call<string>("QueryKind") == "spell";
         if (isSpell && QueryMod("nospell") > 0) return "You cannot cast spells like this.";
-        var focus = skill.Call<int>("QueryFocusCostFor", Self);
-        if (isSpell && focus > 0) focus = Math.Max(1, (int)Math.Round(focus * (1 + QueryMod("spell_cost_pct") / 100.0), MidpointRounding.AwayFromZero));
-        if (QueryEndurance() < skill.Call<int>("QueryEnduranceCostFor", Self)) return "You are too tired for that.";
+        var focus = QueryFocusCharge(skill);
+        if (QueryEndurance() < QueryEnduranceCharge(skill)) return "You are too tired for that.";
         if (QueryFocus() < focus) return "You do not have the focus for that.";
         return null;
     }
@@ -1055,6 +1054,9 @@ public abstract class Adventurer : QuestJournal
         AddAction("read", CmdRead);
         AddAction("score", CmdScore);
         AddAction("sc", CmdScore);
+        AddAction("exp", CmdExperience);
+        AddAction("xp", CmdExperience);
+        AddAction("experience", CmdExperience);
         AddAction("stats", CmdStats);
         AddAction("vitality", CmdVitality);
         AddAction("hp", CmdVitality); // OBSOLETE name of the command, kept as an alias; help shows vitality
@@ -1497,8 +1499,8 @@ public abstract class Adventurer : QuestJournal
 
     /// <summary>
     /// A player does not stay dead: a corpse in the room where they fell takes their
-    /// belongings and a tenth of their gold, they forget
-    /// their enemies, and wake in the Guest Rooms at full Vitality.
+    /// belongings (all but what is bound to them) and a tenth of their gold, they forget
+    /// their enemies, and wake in the Guest Rooms at full Vitality. The world's respawn text may name the room they fell in with {room}.
     /// </summary>
     public override void Die(ObjectRef? killer)
     {
@@ -1513,6 +1515,7 @@ public abstract class Adventurer : QuestJournal
         {
             Tell("You have died!\n");
             var room = Environment();
+            var diedIn = room?.Call<string>("Short") ?? "";
             if (room != null) TellRoom(room, $"{Name} collapses and dies.\n", Self);
             var lost = Gold / 10;
             Gold -= lost;
@@ -1523,7 +1526,7 @@ public abstract class Adventurer : QuestJournal
             FillResources();
             MoveObject(LoadObject(WorldConfig().Call<string>("QueryRespawnRoom") ?? "/std/void"));
             TellRoom(Environment()!, $"{Name} appears, looking battered.\n", Self);
-            Tell((WorldConfig().Call<string>("QueryRespawnText") ?? "").Replace("{lost}", lost.ToString()));
+            Tell((WorldConfig().Call<string>("QueryRespawnText") ?? "").Replace("{lost}", lost.ToString()).Replace("{room}", diedIn == "" ? "the place where you fell" : diedIn));
             PersistNow();
             Look();
         }
@@ -2298,6 +2301,15 @@ public abstract class Adventurer : QuestJournal
     }
 
     // ---- Commands: the character ----
+
+    /// <summary>exp, xp, experience: one line with the experience held, what the next level needs and what is left.</summary>
+    private bool CmdExperience(string args)
+    {
+        if (Level >= MaxLevel) { Write($"Experience {xp}. You have reached the highest level.\n"); return true; }
+        var need = QueryXpForLevel(Level + 1);
+        Write($"Experience {xp}. Level {Level + 1} needs {need}; {Math.Max(0, need - xp)} to go.\n");
+        return true;
+    }
 
     private bool CmdScore(string args)
     {

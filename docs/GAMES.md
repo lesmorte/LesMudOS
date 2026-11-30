@@ -53,7 +53,7 @@ public class WorldConfig : World
 |---|---|---|
 | `GameName`, `WorldName` | "a LesMudOS world", "the world" | login; the Chronicle ("The Chronicle of {WorldName}", firsts, records), the ledger, events' default region and texts |
 | `StartRoom` | `/std/void` | new characters, a lost room, the workshop's way out (`/std/player`) |
-| `RespawnRoom`, `RespawnText` | the start room; a plain line (`{lost}` = the fee) | death (`/std/adventurer`) |
+| `RespawnRoom`, `RespawnText` | the start room; a plain line (`{lost}` = the fee, `{room}` = the short description of the room where they fell, where the corpse lies with their belongings) | death (`/std/adventurer`) |
 | `VoidExit` | the start room | the Void's way out (`/std/void`) |
 | `Preload` | none | rooms loaded at boot, after the engine's daemons (`/secure/master`) |
 | `Guidepost` | "" (none) | the path of an object of the world that answers `Welcome()`, `Hint()` and `Help()` with the words that send a newcomer to their first work (after the first look, under "You have no quests.", `help start`) |
