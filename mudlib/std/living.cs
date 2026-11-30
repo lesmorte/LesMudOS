@@ -543,6 +543,7 @@ public abstract class Living : Thing
         if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter"))
             damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
         Vitality -= amount;
+        Engaged();
         return applied;
     }
 
@@ -1092,6 +1093,39 @@ public abstract class Living : Thing
         absentSince.Remove(enemy);
         wasFighting = true;
         Kick();
+        Engaged();
+    }
+
+    /// <summary>
+    /// Called when this creature has been drawn into a fight or has taken damage: it has something to recover from. Creatures use it to start
+    /// their recovery watch (/std/npc); players do nothing.
+    /// </summary>
+    protected virtual void Engaged() { }
+
+    /// <summary>
+    /// Bring this creature back to its best after a fight: full Vitality, Endurance and Focus, no harmful timed effect or binding, and no memory
+    /// of who hurt it. True if it had been wounded. Players are never restored this way (they heal and rest as characters do).
+    /// </summary>
+    protected bool RestoreAfterFight()
+    {
+        var wounded = Vitality < QueryMaxVitality();
+        Vitality = QueryMaxVitality();
+        FillResources();
+        ClearHarmfulEffects();
+        damageDealt.Clear();
+        return wounded;
+    }
+
+    /// <summary>
+    /// Remove what harms this creature: timed effects that slow it or lower a number, and the bars, restraints and movement bar placed on it by
+    /// others. Its own boosts and a ward are left to run out.
+    /// </summary>
+    protected void ClearHarmfulEffects()
+    {
+        foreach (var effect in LiveEffects())
+            if (effect.SpeedFactor > 1.0 + 0.0001 || effect.Mods.Values.Any(v => v < 0)) effects.Remove(effect.Id);
+        ClearFightBars();
+        moveBarUntil = 0;
     }
 
     private void DelayFirstAction()

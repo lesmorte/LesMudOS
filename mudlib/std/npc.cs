@@ -204,4 +204,89 @@ public class Npc : Living
         var i = Random(emoteLines.Count);
         if (Random(100) < emotePercents[i]) TellRoom(room, emoteLines[i] + "\n");
     }
+
+    // ---- Recovery after a fight (docs/BUILDING.md, "Creatures recover") ----
+
+    /// <summary>How long a creature must be out of a fight, with none of its enemies in its room, before it recovers fully.</summary>
+    protected const int RecoverySeconds = 20;
+
+    /// <summary>Set true in Create() for a creature that must keep its wounds, its spent resources and its helpers between fights.</summary>
+    protected bool NoRecovery;
+
+    private int recoveryTimer;
+    private long quietSince;
+    private readonly List<ObjectRef> helpers = new();
+    private ObjectRef? summoner;
+
+    /// <summary>Called when this creature recovers: clear whatever remembers the last fight (a flag that stops a call for help being made twice).</summary>
+    protected virtual void Recovered() { }
+
+    /// <summary>
+    /// Register a creature this one called to its aid. When this creature recovers after a fight, its helpers leave. A helper is not touched
+    /// if its summoner dies. Call it for each creature the summoner clones as a helper, after it is in the room.
+    /// </summary>
+    protected void AddHelper(ObjectRef helper)
+    {
+        if (helper == null || !helper.IsAlive || helper == Self) return;
+        helpers.RemoveAll(h => !h.IsAlive);
+        helpers.Add(helper);
+        helper.Call("SetSummoner", Self);
+    }
+
+    /// <summary>The creature that called this one (set once, by that creature's AddHelper).</summary>
+    public void SetSummoner(ObjectRef by)
+    {
+        if (summoner == null && PreviousObject() == by) summoner = by;
+    }
+
+    /// <summary>The summoner asks its helper to go. Nobody else can send it away.</summary>
+    public void Dismiss()
+    {
+        if (summoner == null || PreviousObject() != summoner || Dead) return;
+        Dead = true;
+        ResetCombat();
+        ClearEnemies();
+        Destruct();
+    }
+
+    protected override void Engaged()
+    {
+        if (NoRecovery || Dead || recoveryTimer != 0) return;
+        quietSince = 0;
+        recoveryTimer = CallOut(RecoveryWatch, 1.0);
+    }
+
+    // Once a second while there is something to recover from: any enemy in the room restarts the count; after RecoverySeconds without one, recover.
+    private void RecoveryWatch()
+    {
+        recoveryTimer = 0;
+        if (Dead || !Self.IsAlive || NoRecovery) return;
+        var now = TimeMs();
+        if (QueryInCombat()) quietSince = 0;
+        else if (quietSince == 0) quietSince = now;
+        else if (now - quietSince >= RecoverySeconds * 1000L)
+        {
+            quietSince = 0;
+            Recover();
+            return;
+        }
+        recoveryTimer = CallOut(RecoveryWatch, 1.0);
+    }
+
+    private bool Lit(ObjectRef room) => room.Call<string>("QueryLightState") != "dark"; // nothing to see in the dark
+
+    private void Recover()
+    {
+        var room = Environment();
+        var wounded = RestoreAfterFight();
+        var gone = helpers.Where(h => h.IsAlive && !h.Call<bool>("IsDead")).ToList();
+        helpers.Clear();
+        if (room != null && wounded && Lit(room)) TellRoom(room, $"{Cap(QueryLabel())}'s wounds have closed.\n");
+        foreach (var helper in gone)
+        {
+            if (Environment(helper) is { } where && Lit(where)) TellRoom(where, $"{Cap(helper.Call<string>("QueryLabel") ?? "It")} slinks away.\n");
+            helper.Call("Dismiss");
+        }
+        Recovered();
+    }
 }
