@@ -172,10 +172,11 @@ public class LightDaemon : MudObject
         return false;
     }
 
-    /// <summary>The adjustment to the chance that this creature notices this sneaker, in percent (section 8): the room's state with the sneaker's own light, and the beacon.</summary>
+    /// <summary>The adjustment to the chance that this creature notices this sneaker, in percent (section 8): the room's state with the sneaker's own light, and the beacon. A creature that senses by feel (the tag "feel") has none: 0.</summary>
     public int NoticeAdjust(ObjectRef room, ObjectRef sneaker, ObjectRef creature)
     {
         if (room == null || creature == null) return 0;
+        if (creature.Call<bool>("HasTag", "feel")) return 0; // it senses by feel: neither the dark nor a light changes whether it notices
         var sees = creature.Call<bool>("QueryDarkSight");
         return NoticeAdjustFor(QueryLevel(room), sees, QueryCarriesLight(sneaker));
     }

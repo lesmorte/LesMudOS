@@ -427,7 +427,7 @@ def in_scope(mudpath):
 # ---- Check 17: tags (docs/specs/tags-and-saves.md section 3). Check 18: what a name or a description says about a weapon. ----
 
 TAG_SCOPES = ("/std/", "/secure/", "/skills/", "/classes/", "/domains/")
-DERIVED_TAGS = {"boss": "Boss = true;", "alert": "Alert = true;", "darksight": "DarkSight (it is true unless the file sets DarkSight = false;)", "elite": "Elite = true;"}
+DERIVED_TAGS = {"boss": "Boss = true;", "alert": "Alert = true;", "darksight": "DarkSight (it is true unless the file sets DarkSight = false;)", "elite": "Elite = true;", "feel": "Feel = true;"}
 
 # A word in the name of an action or a weapon says what it does: (stem, kind it names or None, damage type it needs or None). The stems are the
 # start of a word; "crush" and "maul" are left out on purpose (a crushing blow may be struck with a blade).

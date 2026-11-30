@@ -17,6 +17,8 @@ public class Monster : Npc
     protected bool Elite;
     /// <summary>Keeps watch: +30 points to its chance to notice a sneaking Scout. Set on guards and sentries.</summary>
     protected bool Alert;
+    /// <summary>Senses by feel (the tag "feel"): the light of the room, and a lit light the sneaker carries, change nothing in its chance to notice a sneaking Scout (docs/specs/light.md, section 8). It fights as a creature that sees in the dark does; set DarkSight as well for that. Set on a creature that hunts by touch, vibration or smell.</summary>
+    protected bool Feel;
     /// <summary>Joins a fight when another monster in the room is attacked.</summary>
     protected bool Assist = true;
     protected int XpValue;
@@ -44,13 +46,14 @@ public class Monster : Npc
 
     protected override string TagCarrier() => "creature";
 
-    /// <summary>The flags appear as tags: Boss and Elite as the rank, Alert and DarkSight as senses. A creature declares them with the flags, never with Tags.Add.</summary>
+    /// <summary>The flags appear as tags: Boss and Elite as the rank, Alert, DarkSight and Feel as senses. A creature declares them with the flags, never with Tags.Add.</summary>
     protected override void CollectTags(List<string> tags)
     {
         if (Boss) tags.Add("boss");
         if (Elite) tags.Add("elite");
         if (Alert) tags.Add("alert");
         if (DarkSight) tags.Add("darksight");
+        if (Feel) tags.Add("feel");
     }
 
     /// <summary>An item that may fall to the floor on death, with this percent chance.</summary>
