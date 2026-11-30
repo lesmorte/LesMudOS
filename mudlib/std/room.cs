@@ -278,7 +278,7 @@ public abstract class Room : MudObject
     /// <summary>
     /// A hint at a hidden thing that goes away once the thing is found. sentence is a sentence of this room's LongDesc, written there as usual
     /// (the lint reads the description); a character for whom the thing is found, taken or gone is shown the description without it. thing says which
-    /// thing: a hidden exit's direction ("north"), the id of a HideClue, HideNode or HideItem ("tally"), or the file of a hidden find ("/domains/x/purse").
+    /// thing: a hidden exit's direction ("north"), the id of a HideClue, HideNode or HideItem ("slip"), or the file of a hidden find ("/domains/x/coffer").
     /// detailNames and detailAfter, optional, name the room's details that give the hint away (AddDetail keys): those who are past the hint read detailAfter
     /// there instead of the original text. A hidden exit stops at the finding; a clue or a node when this character has found it; a once-per-reset item
     /// while it has been taken; a hidden find when it is no longer hidden from this character (found, or taken from). Wizards always see the hint.
