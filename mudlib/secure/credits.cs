@@ -72,7 +72,7 @@ public class CreditsDaemon : MudObject
         text += shown[0] == "" ? "  Nobody is credited here.\n" : Lines(shown, "  ") + basis;
         if (areaName != "")
             text += "Part of " + areaName + (area[0] != "" ? ": " + area[0] + (area[2] != "" ? ", " + area[2] : "") : "") + ".\n";
-        if (world[0] != "" && own[0] == "" && area[0] != "") text += "The game: " + world[0] + ".\n";
+        if (world[0] != "" && own[0] == "" && area[0] != "" && world[0] != area[0]) text += "The game: " + world[0] + ".\n";
         return text;
     }
 
