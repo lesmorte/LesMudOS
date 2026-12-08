@@ -23,6 +23,22 @@ public abstract class MudObject
     /// <summary>The handle to this object. Pass this to other objects, never `this`.</summary>
     public ObjectRef Self { get; }
 
+    // ---- Credits: who made this object (shown by the `credit` command) ----
+
+    private string credits = "";
+
+    /// <summary>
+    /// Say who made this object. Call it from Create(). `authors` is one name or several separated by commas; the rest is optional:
+    /// where the work came from (a file, a book, an earlier game), the period or place it comes from, and a free note.
+    ///     SetCredits("Ada Quill, Ben Hart", source: "the old tavern map", from: "the first draft, 2003", note: "redrawn for this game");
+    /// An object that sets nothing takes the credits of its area (the nearest area.cs that sets some), and failing that the world's.
+    /// </summary>
+    protected void SetCredits(string authors, string source = "", string from = "", string note = "")
+        => credits = string.Join("\n", (authors ?? "").Replace('\n', ' '), (source ?? "").Replace('\n', ' '), (from ?? "").Replace('\n', ' '), (note ?? "").Replace('\n', ' '));
+
+    /// <summary>The credits this object set for itself: four lines (authors, source, period, note), or "" if it set none.</summary>
+    public string QueryCredits() => credits;
+
     // =====================================================================
     // Applies (driver -> object)
     // =====================================================================

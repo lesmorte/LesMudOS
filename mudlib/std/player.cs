@@ -279,6 +279,8 @@ public class Player : Adventurer
         AddAction("renown", a => { Write(LoadObject("/secure/renown").Call<string>("RenownText", Name) ?? ""); return true; });
         AddAction("date", CmdTime);
         AddAction("time", CmdTime); // the same as date
+        AddAction("credit", CmdCredit);
+        AddAction("credits", CmdCredit);
         AddAction("password", CmdPassword);
         AddAction("save", CmdSave);
         AddAction("quit", CmdQuit);
@@ -536,8 +538,29 @@ public class Player : Adventurer
         return true;
     }
 
+    /// <summary>`credit` / `credits`: who made the room, or a thing here or carried; `credits all` for everyone credited in this area (docs/BUILDING.md, "Credits").</summary>
+    private bool CmdCredit(string args)
+    {
+        var word = args.Trim();
+        var lower = word.ToLowerInvariant();
+        var room = Environment();
+        var daemon = LoadObject("/secure/credits");
+        if (lower is "all" or "area") { Write(room == null ? "There is no area here.\n" : daemon.Call<string>("Roll", room) ?? ""); return true; }
+        if (lower is "" or "here" or "room") { Write(room == null ? "There is nothing to credit.\n" : daemon.Call<string>("Show", room) ?? ""); return true; }
+        var target = Present(word) ?? (room == null ? null : Present(word, room));
+        if (target == null) { Write("You see no such thing here.\n"); return true; }
+        Write(daemon.Call<string>("Show", target) ?? "");
+        return true;
+    }
+
     private bool CmdHelp(string args)
     {
+        if (args.Trim().ToLowerInvariant() is "credit" or "credits")
+        {
+            Write("Credits: {cmd}credit{/} says who made the room you are in, and the place it comes from if it comes from somewhere. {cmd}credit{/} THING says it of a creature, a person or an item here or carried;\n" +
+                  "{cmd}credit here{/} and {cmd}credit room{/} mean the room. {cmd}credits all{/} lists everyone credited in the area you stand in, once each, with how many files they made.\n");
+            return true;
+        }
         // Crafting and gathering topics ("help crafting", "help skin"): answered by the crafting daemon.
         if (args.Trim() != "" && CraftHelp(args) is { } craftTopic) { Write(craftTopic); return true; }
         if (HeldHelp(args) is { } heldTopic) { Write(heldTopic); return true; }
@@ -593,7 +616,7 @@ public class Player : Adventurer
         Write(
             "New here? {cmd}help start{/} says where to begin.\n" +
             "Commands: {cmd}look{/} [at THING], {cmd}say{/} TEXT, {cmd}get{/} [N|all] THING, {cmd}drop{/} [N|all] THING, {cmd}inventory{/} ({cmd}i{/}),\n" +
-            "          {cmd}who{/} (who is in the game; idle players are marked), {cmd}title{/} TEXT, {cmd}password{/}, {cmd}save{/}, {cmd}quit{/}, {cmd}ansi{/} [on|off], {cmd}time{/} [-timezone [ZONE|REGION|none]] (your own time zone), {cmd}charset{/} [ascii|utf8] (or {cmd}ascii{/} [on|off]: plain 7-bit characters if the boxes of {cmd}score{/} look wrong), {cmd}verbose{/} [on|off], {cmd}prompt{/} [TEXT|default|off], {cmd}sync{/} TOKEN (a client aid: answers [sync TOKEN]), and the exits of the room you are in.\n" +
+            "          {cmd}who{/} (who is in the game; idle players are marked), {cmd}title{/} TEXT, {cmd}password{/}, {cmd}save{/}, {cmd}quit{/}, {cmd}ansi{/} [on|off], {cmd}time{/} [-timezone [ZONE|REGION|none]] (your own time zone), {cmd}credit{/} [THING|all] (who made things), {cmd}charset{/} [ascii|utf8] (or {cmd}ascii{/} [on|off]: plain 7-bit characters if the boxes of {cmd}score{/} look wrong), {cmd}verbose{/} [on|off], {cmd}prompt{/} [TEXT|default|off], {cmd}sync{/} TOKEN (a client aid: answers [sync TOKEN]), and the exits of the room you are in.\n" +
             "          Objects nearby add their own verbs (try the lantern and the cat).\n" +
             "Fighting:  {cmd}kill{/} (or {cmd}attack{/}) TARGET, {cmd}flee{/} [DIRECTION], {cmd}consider{/} TARGET, {cmd}vitality{/}, {cmd}score{/} ({cmd}sc{/}), {cmd}exp{/} (experience, and what the next level needs; also {cmd}xp{/}), {cmd}stats{/} (only the numbers), {cmd}improve{/} [ATTRIBUTE] (place attribute points),\n" +
             "           {cmd}skills{/} (your skills, spells and traits; each skill has its own command word),\n" +

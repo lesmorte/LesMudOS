@@ -9,6 +9,7 @@ public class WorldConfig : World
 {
     public override void Create()
     {
+        SetCredits("The LesMudOS demo authors", from: "the engine's demo world", note: "an example world for builders");
         GameName = "the LesMudOS demo world";
         WorldName = "the Town";
         StartRoom = "/domains/town/square";

@@ -905,6 +905,20 @@ The full reference, with every number and the launch recipes as data, is `docs/C
 - **Pricing**: an output's value times its count at most about 60% of its ingredients' values. Run `python3 tests/craft_sim.py`.
 - Every class name in the mudlib must be unique. After editing a data or recipe file, `update` it; the daemon notices within five seconds and writes what it loaded, and any problem or clash, to the driver log.
 
+## Credits: who made it
+
+Any room, creature, person or item can say who made it. In `Create()`:
+
+```
+SetCredits("Ada Quill, Ben Hart", source: "the old yard map", from: "the first draft, 2003", note: "redrawn for this game");
+```
+
+Only the authors are required (one name, or several separated by commas); `source` (where the work came from: a file, a book, an earlier game), `from` (the period or place it belongs to) and `note` are optional. The data lives on the object and is not saved with a character.
+
+An object that sets nothing takes the credits of its area: the nearest `area.cs`, going up from the object's own directory, that calls `SetCredits`. If there is none, it takes the world's, which the world configuration (`/world/config`) sets the same way in its `Create()`. So a whole game is covered by one line, and a part of it by one line in its `area.cs`; nothing has to be added to every file.
+
+Players use `credit` (also `credits`): with nothing after it, the room they stand in (its authors, source, period and note, and one line for its area); `credit THING` for a creature, person or item in the room or carried; `credit here` and `credit room` mean the room; `credits all` lists everyone credited in the area they stand in, once each, sorted, with how many files they made (it loads the area's files, up to 600, to read them, so it is a command for people, not for scripts). `help credits` explains it. The command shows an object's credits only to someone who can name it, so it says nothing of an area the player is not in. `tests/credits_test.py` runs it against the demo world.
+
 ## Areas, regions, skills and classes
 
 **Area and region names.** Put an `area.cs` in the directory of your rooms. Every room in that directory then belongs to the area it names, and `score` shows "Area ...   Region ...". Nothing is repeated in the rooms.
