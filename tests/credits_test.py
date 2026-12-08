@@ -127,6 +127,10 @@ def main():
     work = tempfile.mkdtemp(prefix="lesmudos-credits-")
     mudlib = os.path.join(work, "mudlib")
     h.copy_mudlib(mudlib)
+    if not h.has(mudlib, SQUARE):
+        print("skipped: this tree has no demo Town (a game's own tests cover its credits)")
+        shutil.rmtree(work, ignore_errors=True)
+        return 0
     h.use_town(mudlib)
     os.makedirs(os.path.join(mudlib, "domains", "ctest", "obj"), exist_ok=True)
     h.write(mudlib, "/domains/ctest/area", AREA)
