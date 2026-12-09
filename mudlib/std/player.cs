@@ -568,7 +568,7 @@ public class Player : Adventurer
                   "  delete it, {cmd}home{/} makes a fresh one. {cmd}read note{/} there is a first lesson in building.\n" +
                   "  {cmd}edit ~/workroom{/} changes it, {cmd}update ~/workroom{/} loads your change (you stay in the room and see it). If your change does not\n" +
                   "  compile, {cmd}home{/} says so, shows the errors and leaves you where you are.\n" +
-                  "  Leave by its exit ({cmd}out{/} in the template) or {cmd}goto{/} a room of the game. Not in the middle of a fight.\n" +
+                  "  Leave by its way out (the note there names it) or {cmd}goto{/} a room of the game. Not in the middle of a fight.\n" +
                   "  Another wizard's workshop is visited with {cmd}goto{/} one of its rooms; its text is marked as theirs.\n");
             return true;
         }
