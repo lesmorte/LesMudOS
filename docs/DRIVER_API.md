@@ -271,6 +271,7 @@ Commands in `/std/player` and the level each needs:
 | `promote <player> <level>`, `wizards` | 1 |
 | `mudstat` | 1 |
 | `goto <room path or player>`, `stat <me, here or name>` | 1 |
+| `home` (your own workroom, `/wiz/<name>/workroom.cs`; BUILDING.md, "Your workroom") | 1 |
 | `heal [<target>]` | 5 |
 | `smite <target>` | 10 |
 | `pwd`, `cd [<dir>]`, `list [<dir>]` (alias `ls`), `cat <file>` | 1, anywhere |
@@ -283,7 +284,7 @@ Commands in `/std/player` and the level each needs:
 
 #### Wizard homes and who may change what
 
-Every wizard (level 1 or higher) has a home directory `/wiz/<name>`, where `<name>` is the player's own name in lower case. The player body creates it with `MakeDir` when the player becomes a wizard (the level-10 bootstrap or `promote`) and again at login if it is missing, and says so once, in one line, when it makes it. Demotion to level 0 leaves the directory and its files where they are; the former wizard has no wizard commands until promoted again, and then has the home back.
+Every wizard (level 1 or higher) has a home directory `/wiz/<name>`, where `<name>` is the player's own name in lower case. The player body creates it with `MakeDir` when the player becomes a wizard (the level-10 bootstrap or `promote`) and again at login if it is missing, and says so once, in one line, when it makes it. At the same moments, and on `home`, it writes the wizard's workroom `/wiz/<name>/workroom.cs` from the world's template (`WorkroomTemplate`, docs/GAMES.md) if there is no such file; it never writes over one that is there. The name in the path and in the file is the body's own, plain letters a to z only. Demotion to level 0 leaves the directory and its files where they are; the former wizard has no wizard commands until promoted again, and then has the home back.
 
 The single rule is `ChangeRefusal(path)` in `/std/player`. Every command that creates, writes, copies to, moves, renames or removes a file or directory asks it for each path it touches (`move` and `rename` ask for both, `copy` for the destination only; reading is open to every wizard), and the editor and `delete` ask again when they save or when the answer arrives. Names are compared whole segment by whole segment and without regard to case, so `bob` has nothing to do with `/wiz/bobby` and `/WIZ/Bob` is `/wiz/bob`.
 

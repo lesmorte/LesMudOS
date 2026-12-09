@@ -63,6 +63,7 @@ public class WorldConfig : World
 | `LostPropertyText` | a plain line | lost property handed back at login |
 | `HelpRanks`, `HelpLight` | "" | the world's paragraph of `help ranks` (where the trainers are) and line of `help light` (who sells light) |
 | `LegacyQuestGivers` | none | quests given before the quest journal existed (old saves only) |
+| `WorkroomTemplate` | `/std/workroom_template.txt` (neutral) | the text file a wizard's workroom is made from, once (`/std/player`; BUILDING.md, "Your workroom"): `$NAME$` the wizard's name, `$HOME$` their home, `$OUT$` the start room |
 
 A new setting is a field of `/std/world` with a neutral default and a `Query` method (read-only by name, so sandbox code may read it too), read through `/secure/world`; a world that does not set it keeps working. Tests change settings in their temporary mudlib with `smoke_test.set_world(mudlib, StartRoom="...")`, and `smoke_test.use_town(mudlib)` makes the demo Town the world of an engine suite whatever game the tree holds.
 

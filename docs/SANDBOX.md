@@ -104,9 +104,9 @@ So a wizard's object cannot kill the Goblin Overseer from afar, hand a friend go
 - To a visitor every line is marked `[<owner>'s workshop] `, so it can never pass for the game's own output or a prompt: runs of spaces and tabs become one space, and a line too long for an 80-column screen with its mark is cut into pieces, each marked. Entering another wizard's workshop says so: whose code it is, that its text is marked, that it cannot ask for input or answer the visitor's own commands, and that a submission is reviewed from outside.
 - To anyone else: nothing.
 
-Sandbox code cannot bind verbs (`AddAction`) on, or capture the next line (`InputTo`) of, a character who is not in the workshop, nor take a visitor's next line, nor shadow a verb a visitor's body binds itself (`look`, `cat`, `tell`, `score`, every command of the body). Even in their own workshop it can never ask a wizard for a hidden line (a password prompt), and cannot take over the commands that protect a character or decide for the real game (`password`, `quit`, `save`, `goto`, the file and publishing commands, `promote`, `update`, `shutdown`).
+Sandbox code cannot bind verbs (`AddAction`) on, or capture the next line (`InputTo`) of, a character who is not in the workshop, nor take a visitor's next line, nor shadow a verb a visitor's body binds itself (`look`, `cat`, `tell`, `score`, every command of the body). Even in their own workshop it can never ask a wizard for a hidden line (a password prompt), and cannot take over the commands that protect a character or decide for the real game (`password`, `quit`, `save`, `goto`, `home`, the file and publishing commands, `promote`, `update`, `shutdown`).
 
-No code but a character's own command (`goto`, an exit) takes them into a workshop: nothing can carry a wizard in, the level 10 included.
+No code but a character's own command (`goto`, `home`, an exit) takes them into a workshop: nothing can carry a wizard in, the level 10 included.
 
 ### What can cross the boundary
 
