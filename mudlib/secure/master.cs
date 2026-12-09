@@ -36,9 +36,9 @@ public class Master : MudObject, IMaster
         if (caller.Domain != "") return false;
         if (path == WizList) return IsWizList(caller);
         if (path == LostProperty || path == LegacyVault) return !caller.IsClone && caller.ProgramPath == LostProperty;
-        // The history daemons (and the register of finds, the register of room numbers and the publication register) each own the
-        // save file of their own name.
-        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or Publish) return !caller.IsClone && caller.ProgramPath == path;
+        // The history daemons (and the register of finds, the register of room numbers, the domains' data and the publication register)
+        // each own the save file of their own name.
+        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or Publish) return !caller.IsClone && caller.ProgramPath == path;
         return path.StartsWith("/players/") && IsPlayerBody(caller);
     }
 

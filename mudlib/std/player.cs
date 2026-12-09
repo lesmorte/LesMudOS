@@ -52,6 +52,10 @@ public class Player : Adventurer
     // try a few passwords (docs/specs/login-throttle.md). Written only by NoteAddress, read only by KnowsAddress, both for the login object.
     [Saved] private List<string> knownAddresses = new();
 
+    // Keepsakes (docs/BUILDING.md, "Keeping data"): small strings a domain keeps on a character, saved with it. Key to value. Only
+    // SetKeepsake and QueryKeepsake reach it, and they decide who may from the caller (KeepsakeRefusal); nothing shows it to anyone.
+    [Saved] private Dictionary<string, string> keepsakes = new();
+
     private bool ready;
     // True only while WriteRaw is sending file text: CatchTell then passes it on exactly as stored.
     private bool rawOutput;
@@ -320,6 +324,7 @@ public class Player : Adventurer
         AddAction("withdraw", CmdWithdraw);
         AddAction("revoke", CmdRevoke);
         AddAction("throttle", CmdThrottle);
+        AddAction("domaindata", CmdDomainData);
 
         if (resuming)
         {
@@ -695,6 +700,7 @@ public class Player : Adventurer
         if (level >= LevelSystemFiles) Write("          {cmd}update{/} <path>              recompile a file and replace the loaded object (anywhere)\n");
         if (level >= LevelAllPlayers) Write("          {cmd}all-players{/} [recent|new|PREFIX] [PAGE]  every character ever made: calling, level, dates, who is in the game\n");
         if (level >= LevelShutdown) Write("          {cmd}throttle{/} [clear <name>|<address>|all]  list the login locks, or lift one\n");
+        if (level >= LevelDomainData) Write("          {cmd}domaindata{/} [<domain> [clear <key>|all]]  the data domains keep (docs/BUILDING.md, \"Keeping data\")\n");
         if (level >= LevelShutdown) Write("          {cmd}shutdown{/}                   stop the driver\n");
         return true;
     }
@@ -1741,6 +1747,106 @@ public class Player : Adventurer
         Save();
         Write($"You no longer ignore {Esc(Cap(name))}.\n");
         return true;
+    }
+
+    // ---- Keepsakes: a domain's small data on a character (docs/BUILDING.md, "Keeping data") ----
+
+    public const int MaxKeepsakeValue = 256;      // characters of one value
+    public const int MaxKeepsakeKey = 64;         // characters of one key, the domain's name and its dot included
+    public const int MaxKeepsakesPerDomain = 16;  // keys one domain keeps on one character
+
+    /// <summary>
+    /// Why the object that called (PreviousObject(), never an argument) may not use this key on this character, or null if it may. An object
+    /// whose program is under /domains/&lt;name&gt;/ uses only keys "&lt;name&gt;.something"; the engine's own code (/std, /secure; not another
+    /// character's body) any key. Refused outright to sandbox space, both ways: a restricted execution (a wizard's code anywhere on the call
+    /// stack), a caller or a character with a sandbox domain, and a character in the workshop, whose state is thrown away on leaving.
+    /// </summary>
+    private string? KeepsakeRefusal(ObjectRef? caller, string key)
+    {
+        if (caller == null || !caller.IsAlive || RestrictedCaller() != null || caller.Domain != "" || Self.Domain != "") return "sandbox";
+        if (inWorkshop || leavingWorkshop || InSandboxSpace() || FromSandboxSpace(caller)) return "workshop";
+        if (key == null || key.Length == 0 || key.Length > MaxKeepsakeKey || !key.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-')) return "key";
+        var dot = key.IndexOf('.');
+        if (dot <= 0 || dot == key.Length - 1) return "key";
+        var path = caller.ProgramPath;
+        if (path.StartsWith("/std/") || path.StartsWith("/secure/")) return path == PlayerProgram && caller != Self ? "caller" : null;
+        if (!path.StartsWith("/domains/") || path.Contains("..")) return "caller";
+        var rest = path.Substring("/domains/".Length);
+        var slash = rest.IndexOf('/');
+        var domain = slash < 0 ? "" : rest.Substring(0, slash);
+        return domain != "" && key.StartsWith(domain + ".", StringComparison.Ordinal) ? null : "domain";
+    }
+
+    /// <summary>
+    /// True if the caller stands in sandbox space or is carried by a character in the workshop, or the command being run is such a
+    /// character's: a real thing used in a workshop acts for it, and what it does there must not last (docs/SANDBOX.md).
+    /// </summary>
+    private bool FromSandboxSpace(ObjectRef caller)
+    {
+        bool Marked(ObjectRef ob) => ob == Self ? inWorkshop || leavingWorkshop
+            : ob.IsClone && ob.Domain == "" && ob.ProgramPath == PlayerProgram && (ob.Call<bool>("QueryInWorkshop") || ob.Call<bool>("QueryLeavingWorkshop"));
+        for (var e = caller; e != null; e = Environment(e))
+            if (e.Domain != "" || Marked(e)) return true;
+        return ThisPlayer() is { } actor && Marked(actor);
+    }
+
+    /// <summary>
+    /// Keep a string on this character under a key of the calling domain ("parlour.score"), saved with the character; an empty value removes
+    /// the key. False, with nothing changed, if the caller may not use the key (KeepsakeRefusal), the value is longer than MaxKeepsakeValue,
+    /// or the key is new and its domain already keeps MaxKeepsakesPerDomain keys here.
+    /// </summary>
+    public bool SetKeepsake(string key, string value)
+    {
+        if (KeepsakeRefusal(PreviousObject(), key) != null || value == null || value.Length > MaxKeepsakeValue) return false;
+        if (value == "") { keepsakes.Remove(key); return true; }
+        if (!keepsakes.ContainsKey(key))
+        {
+            var prefix = key.Substring(0, key.IndexOf('.') + 1);
+            if (keepsakes.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal)) >= MaxKeepsakesPerDomain) return false;
+        }
+        keepsakes[key] = value;
+        return true;
+    }
+
+    /// <summary>The string kept under a key of the calling domain, or null if there is none or the caller may not read it (the same rule).</summary>
+    public string? QueryKeepsake(string key)
+        => KeepsakeRefusal(PreviousObject(), key) == null && keepsakes.TryGetValue(key, out var value) ? value : null;
+
+    private const int LevelDomainData = 10;
+    private const string DomainDataDaemon = "/secure/domaindata";
+
+    /// <summary>
+    /// domaindata: list the domains that keep data (/secure/domaindata) and how many keys each; domaindata DOMAIN: its keys and values;
+    /// domaindata DOMAIN clear KEY|all: remove them. Level 10, as the other commands that change what the whole game keeps (throttle).
+    /// </summary>
+    private bool CmdDomainData(string args)
+    {
+        if (!IsWizard(LevelDomainData)) return false;
+        var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var daemon = LoadObject(DomainDataDaemon);
+        if (words.Length == 0)
+        {
+            var domains = daemon.Call<List<string>>("QueryDomains") ?? new List<string>();
+            if (domains.Count == 0) { Write("No domain keeps any data.\n"); return true; }
+            Write("Domains that keep data:\n" + string.Concat(domains.Select(d => $"  {Esc(d)} ({daemon.Call<Dictionary<string, string>>("QueryDomainStore", d)?.Count ?? 0} keys)\n")));
+            return true;
+        }
+        if (words.Length == 1)
+        {
+            var store = daemon.Call<Dictionary<string, string>>("QueryDomainStore", words[0]);
+            if (store == null || store.Count == 0) { Write($"The domain {Esc(words[0])} keeps no data.\n"); return true; }
+            WriteRaw($"Data of the domain {words[0]} ({store.Count} keys):\n" +
+                     string.Concat(store.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"  {kv.Key} = {Visible(kv.Value.Length > 300 ? kv.Value.Substring(0, 300) + "..." : kv.Value).Replace("\n", "\\n")}\n")));
+            return true;
+        }
+        if (words.Length == 3 && words[1] == "clear")
+        {
+            var gone = daemon.Call<int>("Clear", words[0], words[2] == "all" ? "" : words[2]);
+            Write(gone < 0 ? "Refused.\n" : $"Removed {gone} key(s) of the domain {Esc(words[0])}.\n");
+            return true;
+        }
+        NotifyFail("Usage: {cmd}domaindata{/} [DOMAIN [{cmd}clear{/} KEY|{cmd}all{/}]]");
+        return false;
     }
 
     // ---- The workshop (docs/SANDBOX.md section 3) ----
