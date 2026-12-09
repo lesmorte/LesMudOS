@@ -2611,7 +2611,7 @@ public abstract class Adventurer : QuestJournal
     // action's "skill" is the daemon, so the clock calls the daemon's Resolve). Only the daemon may change what is kept here.
 
     private const string CraftDaemon = "/secure/crafting";
-    private static readonly string[] CraftVerbs = { "skin", "bleed", "harvest", "craft", "combine", "recipes", "recipe", "proficiencies" };
+    private static readonly string[] CraftVerbs = { "skin", "bleed", "harvest", "mine", "craft", "combine", "recipes", "recipe", "proficiencies" };
 
     /// <summary>Proficiency id to its value in tenths of a point (0 to 1000). Ids are those of the crafting data.</summary>
     [Saved] private Dictionary<string, int> craftProficiencies = new();
