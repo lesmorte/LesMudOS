@@ -945,6 +945,18 @@ data.Call<bool>("Set", "halloffame", list == "" ? entry : list + ";" + entry);  
 
 The domain is always that of the object that calls (its program path), never an argument: `/domains/parlour/...` reaches `parlour` and nothing else; the engine's own code may use any. Limits: a keepsake value is at most 256 characters, its key at most 64, at most 16 keys per domain on one character; a domain-data value at most 4,000 characters, its key at most 48, at most 32 keys per domain and 1,000,000 characters in the whole file. Nothing from sandbox space gets in or out: a wizard's code is refused both ways, and so is a real object used in a workshop or on a character in the workshop. Players never see either store. A level 10 wizard inspects a domain's data with `domaindata [DOMAIN [clear KEY|all]]`; keepsakes go with the character's save file.
 
+## Sending data to a client
+
+A client that speaks GMCP (Mudlet, for one) can draw a panel from data your content sends it: a card table sending a player's hand. `/secure/gmcp` sends it for you, under your domain's own name: from `/domains/parlour/` the package is `Game.Parlour.<Name>`, `<Name>` one to thirty-two letters.
+
+```
+var data = new Dictionary<string, object?> { ["cards"] = new List<object?> { "7h", "Qs" }, ["pot"] = 12 };
+var sent = LoadObject("/secure/gmcp").Call<bool>("Content", player, "Hand", data);   // Game.Parlour.Hand
+// false: refused, a limit passed, or the client has no GMCP or did not ask for "Game"
+```
+
+The data is plain: strings, `int`, `long`, `double`, `bool`, `null`, and `List<object?>` and `Dictionary<string, object?>` of those; the driver writes the JSON. The domain comes from the object that calls, never from an argument, so content can send neither the engine's packages (`Char`, `Room`, `Comm`, `Core`) nor another domain's. It reaches only a player in the calling object's room (in the room itself, or carrying the object). Limits: 8 KB of data once encoded, lists and maps six deep, 1,000 values; at most ten content packages a second to one player, from all content together, and **the rest of that second is dropped without a word** (send the whole state, not a stream of changes). A client gets content packages only if it asked for `Game` (`Core.Supports.Set ["Game 1", ...]`) or sent no list at all. In your workshop the same code sends under the name of its directory (`/wiz/<you>/parlour/` sends `Game.Parlour.<Name>`, as it will once published) and reaches only you, in your own workshop.
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:

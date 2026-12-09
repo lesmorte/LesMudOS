@@ -1,7 +1,7 @@
 /// <summary>
 /// GMCP for the game (docs/specs/gmcp.md): what is sent to a player's client, when, and what it is made of. The driver does the
 /// protocol and the JSON; this daemon decides what a player may be told and builds plain data for it. Packages sent:
-/// Room.Info, Char.Vitals, Char.Status and Comm.Channel.Text.
+/// Room.Info, Char.Vitals, Char.Status and Comm.Channel.Text; and for domain content, its own Game.<Domain>.<Name> (Content).
 ///
 /// Rules, all enforced here:
 ///  - Only the player body itself (the poll and look hooks in /std/adventurer), /secure/comm and /secure/channels (a line they
@@ -90,6 +90,113 @@ public class GmcpDaemon : MudObject
     }
 
     private static string Cut(string text, int length) => text.Length <= length ? text : text.Substring(0, length);
+
+    // ------------------------------------------------------------------
+    // Content's own packages (docs/BUILDING.md, "Sending data to a client")
+    // ------------------------------------------------------------------
+
+    public const string ContentPrefix = "Game";
+    public const int MaxContentBytes = 8192;     // the data once encoded (counted from above: every character that may need escaping as six)
+    public const int MaxContentDepth = 6;        // lists and maps inside one another
+    public const int MaxContentItems = 1000;     // values in all
+    public const int MaxContentPerSecond = 10;   // per player, from all content together; the rest of that second is dropped
+    private readonly Dictionary<ObjectRef, (long Second, int Count)> contentRate = new();
+
+    /// <summary>
+    /// The namespace of the calling object's own packages: "Game.Foo" for a program under /domains/foo/ (and for one under /wiz/NAME/foo/,
+    /// the directory that a submission publishes as /domains/foo), or null for any other caller.
+    /// </summary>
+    private static string? ContentSpace(ObjectRef caller)
+    {
+        var segs = caller.ProgramPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string? dir = segs.Length >= 3 && segs[0] == "domains" ? segs[1] : segs.Length >= 4 && segs[0] == "wiz" ? segs[2] : null;
+        if (dir == null || dir.Length > 24 || !char.IsAsciiLetter(dir[0]) || !dir.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
+        return ContentPrefix + "." + char.ToUpperInvariant(dir[0]) + dir.Substring(1);
+    }
+
+    /// <summary>The room an object is in, at the outside: itself for a room, the room around whoever carries it otherwise.</summary>
+    private ObjectRef Outermost(ObjectRef ob)
+    {
+        var top = ob;
+        while (Environment(top) is { } up) top = up;
+        return top;
+    }
+
+    /// <summary>The sandbox domain of the space an object is in (the first sandbox object around it, itself included), or "".</summary>
+    private string SpaceOf(ObjectRef ob)
+    {
+        for (ObjectRef? e = ob; e != null; e = Environment(e))
+            if (e.Domain != "") return e.Domain;
+        return "";
+    }
+
+    /// <summary>An upper bound of the encoded size of plain data, or -1 if it is not plain data or passes the depth or item limits.</summary>
+    private static int ContentSize(object? value, int depth, ref int items)
+    {
+        if (++items > MaxContentItems || depth > MaxContentDepth) return -1;
+        switch (value)
+        {
+            case null: return 4;
+            case bool: return 5;
+            case int or long or double: return 24;
+            case string text: return 2 + text.Sum(c => c < 0x20 || c == '"' || c == '\\' || c > 0x7E ? 6 : 1);
+            case List<object?> list:
+            {
+                var size = 2;
+                foreach (var item in list) { var one = ContentSize(item, depth + 1, ref items); if (one < 0) return -1; size += one + 1; }
+                return size;
+            }
+            case Dictionary<string, object?> map:
+            {
+                var size = 2;
+                foreach (var entry in map)
+                {
+                    var key = ContentSize(entry.Key, depth + 1, ref items);
+                    var one = ContentSize(entry.Value, depth + 1, ref items);
+                    if (key < 0 || one < 0) return -1;
+                    size += key + one + 2;
+                }
+                return size;
+            }
+            default: return -1;
+        }
+    }
+
+    /// <summary>
+    /// Send a package of the calling domain's own to a player's client: "Game.Foo.NAME" for a caller under /domains/foo/, NAME one to
+    /// thirty-two letters. data is plain data (a string, int, long, double, bool, null, a List&lt;object?&gt; or a
+    /// Dictionary&lt;string, object?&gt; of those); the driver encodes it. Who may be sent to: a player standing in the same room as the
+    /// calling object (or in it, for a room; or carrying it). The domain and the namespace come from the caller (PreviousObject()), never
+    /// from an argument, so content cannot send the engine's packages (Char, Room, Comm, Core) or another domain's. A caller of a wizard's
+    /// sandbox reaches only a player inside the same sandbox space (and the driver then lets only the wizard in their own workshop
+    /// receive it). False, with nothing sent, when refused, when the player's client has no GMCP or did not ask for "Game", when a limit
+    /// is passed (MaxContentBytes, MaxContentDepth, MaxContentItems), or when this player has already been sent MaxContentPerSecond
+    /// content packages in this second (the rest are dropped without a word).
+    /// </summary>
+    public bool Content(ObjectRef player, string name, object? data)
+    {
+        var caller = PreviousObject();
+        if (Self.IsClone || caller == null || !caller.IsAlive || player == null || !player.IsAlive) return false;
+        if (!player.IsClone || player.ProgramPath != PlayerProgram || player.Domain != "" || !GmcpActive(player)) return false;
+        if (name == null || name.Length is < 1 or > 32 || !name.All(char.IsAsciiLetter)) return false;
+        if (ContentSpace(caller) is not { } space) return false;
+        // The caller's space: real content reaches only players outside sandbox space; sandbox content only players in its own.
+        var acting = RestrictedCaller()?.Domain ?? "";
+        var callerSpace = caller.Domain != "" ? caller.Domain : acting;
+        if (acting != "" && caller.Domain != "" && caller.Domain != acting) return false;
+        if (SpaceOf(player) != callerSpace || SpaceOf(caller) != callerSpace) return false;
+        if (Environment(player) is not { } room || Outermost(caller) != room) return false;
+        var items = 0;
+        var size = ContentSize(data, 0, ref items);
+        if (size < 0 || size > MaxContentBytes) return false;
+        var second = TimeMs() / 1000;
+        if (contentRate.Count > 256) foreach (var gone in contentRate.Keys.Where(k => !k.IsAlive).ToList()) contentRate.Remove(gone);
+        var sent = contentRate.TryGetValue(player, out var r) && r.Second == second ? r.Count : 0;
+        if (sent >= MaxContentPerSecond) return false;
+        contentRate[player] = (second, sent + 1);
+        try { return GmcpSend(player, space + "." + name, data); }
+        catch (MudRuntimeException) { return false; }
+    }
 
     // ------------------------------------------------------------------
     // What to send

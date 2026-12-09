@@ -332,7 +332,8 @@ public class Master : MudObject, IMaster
         ["/secure/chronicle"] = new() { "YearLength", "DateFor", "DateText", "DateOfTimestamp", "DateCommand" },
         ["/secure/events"] = new() { "PreviewEss", "ClassName", "Describe" },
         ["/secure/ranks"] = new() { "PriceFor" },
-        ["/secure/roster"] = new() { "Visible" }, // answers "visible" to a direct call from sandbox code (docs/specs/who-and-visibility.md section 6)
+        ["/secure/roster"] = new() { "Visible" },
+        ["/secure/gmcp"] = new() { "Content" }, // checks the sandbox space itself: only to players in the caller's own (docs/BUILDING.md) // answers "visible" to a direct call from sandbox code (docs/specs/who-and-visibility.md section 6)
     };
 
     private static bool ReadOnly(string function)
