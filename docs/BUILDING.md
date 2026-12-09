@@ -2,7 +2,7 @@
 
 How to add rooms, creatures, shops and items to the game. Every template below is real code: `tests/area_test.py` extracts the blocks whose first line is `// File: <path>.cs`, writes them into a test mudlib under `/domains/example`, loads them in the driver and plays with them. If a template here stops compiling, that test fails.
 
-Every wizard may build in their own home directory `/wiz/<name>` (see "Where your files go" below) at any level: `edit`, `update`, `clone` and `goto` work there from level 1. Your home is your workshop: what you build and run there cannot touch the real game (see "Your workshop" below), and your work reaches the game when another wizard approves it ("Publishing your work"). Outside `/wiz` you need level 10 to edit or `update` anything; level 3 to `clone` in the real game, level 1 for `goto` and `stat`. See [GAME_SYSTEMS.md](GAME_SYSTEMS.md) for the rules and numbers behind the classes, [SANDBOX.md](SANDBOX.md) for the sandbox and [PUBLISHING.md](PUBLISHING.md) for the reviewer's side.
+Every wizard may build in their own home directory `/wiz/<name>` (see "Where your files go" below) at any level: `edit`, `update`, `clone` and `goto` work there from level 1, and `home` takes you to your own workroom there ("Your workroom" below). Your home is your workshop: what you build and run there cannot touch the real game (see "Your workshop" below), and your work reaches the game when another wizard approves it ("Publishing your work"). Outside `/wiz` you need level 10 to edit or `update` anything; level 3 to `clone` in the real game, level 1 for `goto` and `stat`. See [GAME_SYSTEMS.md](GAME_SYSTEMS.md) for the rules and numbers behind the classes, [SANDBOX.md](SANDBOX.md) for the sandbox and [PUBLISHING.md](PUBLISHING.md) for the reviewer's side.
 
 ## Where your files go
 
@@ -46,6 +46,24 @@ The rules, each refused in one line when you meet it:
 - Change your password outside the workshop: nothing done inside is saved.
 
 Wizards of any level make no history anywhere: no Renown, no Chronicle entries or firsts.
+
+### Your workroom
+
+Every wizard has a room of their own, `~/workroom.cs` (`/wiz/<yourname>/workroom.cs`), and `home` takes you there from anywhere:
+
+```
+home                     go to your workroom (you step into the workshop, as by goto)
+read note                in the workroom: what it is and how to change it
+edit ~/workroom          change it in the line editor
+update ~/workroom        load your change; you stay in the room and see it at once
+out                      leave by its door (or goto any room of the game)
+```
+
+The workroom is made for you from a template when you become a wizard, and, for a wizard who has none (one made before workrooms existed, or one who deleted it), at the next login or `home`. Nothing ever writes over it once it is there: it is yours to change, and it is a first lesson too, since every line of the template is commented with what it does. Delete it and `home` makes a fresh one. If your change does not compile, `home` says so, shows the compiler's errors as `update` does, and leaves you where you are; a room still loaded from before keeps working until an `update` that compiles replaces it.
+
+`home` is your own command, like `goto`: you enter the workshop by the same door, with the same checkpoint, and every rule above holds (what you carry, what you make there, how you come out). It is refused in a fight. It takes no name: to visit another wizard's workshop, `goto` one of its rooms (`goto /wiz/<name>/workroom`), where their code's text is marked as theirs. Players do not have the command.
+
+The file is written by the engine, from your character's own name, into your own home and nowhere else; a name that is not plain letters a to z gets no workroom (write a room of your own and `goto` it). A game gives its wizards its own template with the world setting `WorkroomTemplate` (docs/GAMES.md): a text file in which `$NAME$` is the wizard's name, `$HOME$` their home directory and `$OUT$` the world's start room. The engine's own is `/std/workroom_template.txt`.
 
 ### Publishing your work
 
@@ -904,6 +922,40 @@ The full reference, with every number and the launch recipes as data, is `docs/C
 - **A vendor of materials**: `AddStock(path, price)`; generic skins and bloods by record: `AddStock("/std/skin?p.kind=rabbit", 3)`. Never below the material's value. Goblin Blood cannot be stocked.
 - **Pricing**: an output's value times its count at most about 60% of its ingredients' values. Run `python3 tests/craft_sim.py`.
 - Every class name in the mudlib must be unique. After editing a data or recipe file, `update` it; the daemon notices within five seconds and writes what it loaded, and any problem or clash, to the driver log.
+
+## Keeping data
+
+Content cannot write files, but a domain (the directory under `/domains`, such as `/domains/parlour/`) can keep small strings in two places. Keys are lower-case letters, digits, `.`, `_` and `-`; an empty value removes a key; every call that is refused returns `false` (or `null`) and changes nothing.
+
+**On a character, saved with them** (a player's score at a parlour game): keys must begin with your domain's name and a dot.
+
+```
+var player = ThisPlayer();
+var best = int.TryParse(player.Call<string>("QueryKeepsake", "parlour.best"), out var b) ? b : 0;
+if (score > best) player.Call<bool>("SetKeepsake", "parlour.best", score.ToString());
+```
+
+**For the whole domain, across every player and restart** (an all-time score list), in `/secure/domaindata`, which saves it in its own file: the store is always your domain's own, so keys need no prefix.
+
+```
+var data = LoadObject("/secure/domaindata");
+var list = data.Call<string>("Query", "halloffame") ?? "";
+data.Call<bool>("Set", "halloffame", list == "" ? entry : list + ";" + entry);   // also Keys(): your keys
+```
+
+The domain is always that of the object that calls (its program path), never an argument: `/domains/parlour/...` reaches `parlour` and nothing else; the engine's own code may use any. Limits: a keepsake value is at most 256 characters, its key at most 64, at most 16 keys per domain on one character; a domain-data value at most 4,000 characters, its key at most 48, at most 32 keys per domain and 1,000,000 characters in the whole file. Nothing from sandbox space gets in or out: a wizard's code is refused both ways, and so is a real object used in a workshop or on a character in the workshop. Players never see either store. A level 10 wizard inspects a domain's data with `domaindata [DOMAIN [clear KEY|all]]`; keepsakes go with the character's save file.
+
+## Sending data to a client
+
+A client that speaks GMCP (Mudlet, for one) can draw a panel from data your content sends it: a card table sending a player's hand. `/secure/gmcp` sends it for you, under your domain's own name: from `/domains/parlour/` the package is `Game.Parlour.<Name>`, `<Name>` one to thirty-two letters.
+
+```
+var data = new Dictionary<string, object?> { ["cards"] = new List<object?> { "7h", "Qs" }, ["pot"] = 12 };
+var sent = LoadObject("/secure/gmcp").Call<bool>("Content", player, "Hand", data);   // Game.Parlour.Hand
+// false: refused, a limit passed, or the client has no GMCP or did not ask for "Game"
+```
+
+The data is plain: strings, `int`, `long`, `double`, `bool`, `null`, and `List<object?>` and `Dictionary<string, object?>` of those; the driver writes the JSON. The domain comes from the object that calls, never from an argument, so content can send neither the engine's packages (`Char`, `Room`, `Comm`, `Core`) nor another domain's. It reaches only a player in the calling object's room (in the room itself, or carrying the object). Limits: 8 KB of data once encoded, lists and maps six deep, 1,000 values; at most ten content packages a second to one player, from all content together, and **the rest of that second is dropped without a word** (send the whole state, not a stream of changes). A client gets content packages only if it asked for `Game` (`Core.Supports.Set ["Game 1", ...]`) or sent no list at all. In your workshop the same code sends under the name of its directory (`/wiz/<you>/parlour/` sends `Game.Parlour.<Name>`, as it will once published) and reaches only you, in your own workshop.
 
 ## Credits: who made it
 

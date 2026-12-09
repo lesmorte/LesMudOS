@@ -52,6 +52,10 @@ public class Player : Adventurer
     // try a few passwords (docs/specs/login-throttle.md). Written only by NoteAddress, read only by KnowsAddress, both for the login object.
     [Saved] private List<string> knownAddresses = new();
 
+    // Keepsakes (docs/BUILDING.md, "Keeping data"): small strings a domain keeps on a character, saved with it. Key to value. Only
+    // SetKeepsake and QueryKeepsake reach it, and they decide who may from the caller (KeepsakeRefusal); nothing shows it to anyone.
+    [Saved] private Dictionary<string, string> keepsakes = new();
+
     private bool ready;
     // True only while WriteRaw is sending file text: CatchTell then passes it on exactly as stored.
     private bool rawOutput;
@@ -309,6 +313,7 @@ public class Player : Adventurer
         AddAction("rmdir", CmdRmdir);
         AddAction("update", CmdUpdate);
         AddAction("clone", CmdClone);
+        AddAction("home", CmdHome);
         AddAction("mudstat", CmdMudstat);
         AddAction("shutdown", CmdShutdown);
         AddAction("submit", CmdSubmit);
@@ -319,6 +324,7 @@ public class Player : Adventurer
         AddAction("withdraw", CmdWithdraw);
         AddAction("revoke", CmdRevoke);
         AddAction("throttle", CmdThrottle);
+        AddAction("domaindata", CmdDomainData);
 
         if (resuming)
         {
@@ -555,6 +561,17 @@ public class Player : Adventurer
 
     private bool CmdHelp(string args)
     {
+        if (args.Trim().ToLowerInvariant() is "home" or "workroom" && IsWizard(LevelFiles))
+        {
+            Write($"Home: {{cmd}}home{{/}} takes you to your workroom, {Esc(WorkroomPath)}.cs, a room of your own in your workshop: nothing done there is saved,\n" +
+                  "  and you come out as you went in. It was made for you from a template when you became a wizard; nothing ever writes over it, and if you\n" +
+                  "  delete it, {cmd}home{/} makes a fresh one. {cmd}read note{/} there is a first lesson in building.\n" +
+                  "  {cmd}edit ~/workroom{/} changes it, {cmd}update ~/workroom{/} loads your change (you stay in the room and see it). If your change does not\n" +
+                  "  compile, {cmd}home{/} says so, shows the errors and leaves you where you are.\n" +
+                  "  Leave by its way out (the note there names it) or {cmd}goto{/} a room of the game. Not in the middle of a fight.\n" +
+                  "  Another wizard's workshop is visited with {cmd}goto{/} one of its rooms; its text is marked as theirs.\n");
+            return true;
+        }
         if (args.Trim().ToLowerInvariant() is "credit" or "credits")
         {
             Write("Credits: {cmd}credit{/} says who made the room you are in, and the place it comes from if it comes from somewhere. {cmd}credit{/} THING says it of a creature, a person or an item here or carried;\n" +
@@ -655,6 +672,7 @@ public class Player : Adventurer
               "          {cmd}list{/} [<dir>]               list a directory (also: ls)\n" +
               "          {cmd}cat{/} <file>                 show a file with line numbers\n" +
               "          {cmd}goto{/} <room path or player> move yourself to a room or to a player\n" +
+              "          {cmd}home{/}                       go to your own workroom, ~/workroom.cs ({cmd}help home{/})\n" +
               "          {cmd}stat{/} <thing|me|here>       show the numbers of a creature, item or room\n" +
               "          {cmd}invis{/} / {cmd}vis{/}                hide yourself from mortals and lower wizards / be seen again (saved; {cmd}score{/} reminds you)\n" +
               $"          Your home directory is {{cmd}}{HomePath}{{/}}; ~ in a path means it. In your home you may use every file\n" +
@@ -682,6 +700,7 @@ public class Player : Adventurer
         if (level >= LevelSystemFiles) Write("          {cmd}update{/} <path>              recompile a file and replace the loaded object (anywhere)\n");
         if (level >= LevelAllPlayers) Write("          {cmd}all-players{/} [recent|new|PREFIX] [PAGE]  every character ever made: calling, level, dates, who is in the game\n");
         if (level >= LevelShutdown) Write("          {cmd}throttle{/} [clear <name>|<address>|all]  list the login locks, or lift one\n");
+        if (level >= LevelDomainData) Write("          {cmd}domaindata{/} [<domain> [clear <key>|all]]  the data domains keep (docs/BUILDING.md, \"Keeping data\")\n");
         if (level >= LevelShutdown) Write("          {cmd}shutdown{/}                   stop the driver\n");
         return true;
     }
@@ -858,14 +877,105 @@ public class Player : Adventurer
     /// </summary>
     private void EnsureHome()
     {
-        if (!ready || QueryWizLevel() < LevelFiles) return;
+        if (EnsureHomeDirectory()) EnsureWorkroom(out _); // a wizard without a workroom gets one; here a reason it cannot be made is not news
+    }
+
+    /// <summary>The directory part of EnsureHome: true if the home is there (or has just been made).</summary>
+    private bool EnsureHomeDirectory()
+    {
+        if (!ready || QueryWizLevel() < LevelFiles) return false;
         try
         {
             MakeDir(WizRoot);
             if (MakeDir(HomePath))
                 TellObject(Self, $"Your wizard home directory, {{cmd}}{Esc(HomePath)}{{/}}, has been created. Type {{cmd}}cd ~{{/}} to go there; ~ in any path means your home.\n");
+            return true;
         }
-        catch (MudRuntimeException) { /* the home is retried at the next login or promotion */ }
+        catch (MudRuntimeException) { return false; /* the home is retried at the next login or promotion */ }
+    }
+
+    // ---- The workroom (docs/BUILDING.md, "Your workroom") ----
+
+    private const string WorkroomName = "workroom";
+    private const string EngineWorkroomTemplate = "/std/workroom_template.txt"; // if the world's template is missing or empty
+
+    /// <summary>This wizard's workroom, /wiz/&lt;name&gt;/workroom (an object path; the file is that with .cs). From the body's own name only.</summary>
+    private string WorkroomPath => HomePath + "/" + WorkroomName;
+
+    /// <summary>A name the workroom can be made for: two to sixteen letters a to z, so that it is safe in a path, an identifier and a string literal.</summary>
+    private static bool PlainName(string name) => name.Length is >= 2 and <= 16 && name.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z');
+
+    /// <summary>
+    /// Make this wizard's workroom from the world's template if there is no file there (at login, on promotion, and on home). A file that is
+    /// there is never written over, whatever is in it: it is the wizard's. The path and every word put into the file come from this body's own
+    /// name and the world's settings, never from typed text or an argument, so no command or call can make it write anywhere but this
+    /// wizard's own home; and the master refuses the write to every execution with sandbox code on the stack (docs/SANDBOX.md section 3).
+    /// Returns null when the workroom is there (made is true if it has just been made), else the reason it could not be made.
+    /// </summary>
+    private string? EnsureWorkroom(out bool made)
+    {
+        made = false;
+        if (!ready || QueryWizLevel() < LevelFiles) return "You are not a wizard.";
+        if (!PlainName(Name)) return $"A workroom is made only for a name of the plain letters a to z. Write your own room in {{cmd}}{Esc(HomePath)}{{/}} and {{cmd}}goto{{/}} it.";
+        var file = WorkroomPath + ".cs";
+        try { if (ReadFile(file) != null) return null; }
+        catch (MudRuntimeException) { return null; } // something is there that cannot be read (too large): it is the wizard's, and is left alone
+        var text = WorkroomText();
+        if (text == null) return "There is no workroom template to make your workroom from. Tell an administrator.";
+        try { WriteFile(file, text); }
+        catch (MudRuntimeException problem) { return $"Your workroom could not be made: {Esc(problem.Message)}"; }
+        made = true;
+        TellObject(Self, "A workroom has been made for you, {cmd}~/workroom.cs{/}: type {cmd}home{/} to go there, and {cmd}help home{/} for more.\n");
+        return null;
+    }
+
+    /// <summary>The world's workroom template (docs/GAMES.md, WorkroomTemplate), or the engine's, with this wizard's name, home and way out in it.</summary>
+    private string? WorkroomText()
+    {
+        string? Template(string? path)
+        {
+            if (path == null || !path.StartsWith("/") || path.Contains("..")) return null;
+            try { return ReadFile(path) is { Length: > 0 } text ? text : null; }
+            catch (MudRuntimeException) { return null; }
+        }
+        var template = Template(WorldConfig().Call<string>("QueryWorkroomTemplate")) ?? Template(EngineWorkroomTemplate);
+        if (template == null) return null;
+        var start = StartRoom;
+        if (!start.StartsWith("/") || start.Contains("..") || !start.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '-')) start = "/std/void";
+        return template.Replace("$NAME$", Cap(Name)).Replace("$HOME$", HomePath).Replace("$OUT$", start);
+    }
+
+    /// <summary>
+    /// home: a wizard goes to their own workroom, made from the template first if there is none. The move is the wizard's own command, as
+    /// goto's is, so the master checkpoints them on the way into sandbox space and every rule of the workshop holds (docs/SANDBOX.md
+    /// section 3). There is no "home NAME": another wizard's workshop is visited with goto, by its own rules.
+    /// </summary>
+    private bool CmdHome(string args)
+    {
+        if (!IsWizard(LevelFiles)) return false;
+        if (args.Trim() != "") { NotifyFail("Usage: {cmd}home{/} (your own workroom; another wizard's rooms are reached with {cmd}goto{/})"); return false; }
+        if (QueryInCombat()) { Write("You cannot go home in the middle of a fight.\n"); return true; }
+        EnsureHomeDirectory();
+        if (EnsureWorkroom(out var made) is { } why) { Write(why + "\n"); return true; }
+        // A workroom deleted after it was loaded keeps its compiled program (and perhaps its room): the fresh file replaces them, as update would.
+        if (made)
+            try { if (FindObject(WorkroomPath) != null) CmdUpdate(WorkroomPath); else UpdateProgram(WorkroomPath); }
+            catch (MudRuntimeException problem) { Write("*** " + Esc(problem.Message) + "\n"); } // what was loaded stays
+        ObjectRef room;
+        try { room = LoadObject(WorkroomPath); }
+        catch (MudRuntimeException problem)
+        {
+            Write((problem.Message.StartsWith("Failed to compile") ? "Your workroom does not compile" : "Your workroom could not be loaded") +
+                  ", so you stay where you are. Fix it with {cmd}edit ~/workroom{/}; {cmd}update ~/workroom{/} tries it again.\n*** " + Esc(problem.Message) + "\n");
+            return true;
+        }
+        if (Environment() == room) { Write("You are already in your workroom.\n"); return true; }
+        SayToSeers($"{Name} goes home in a puff of smoke.\n"); // as goto: an invisible wizard is seen to come and go only by those who can see them
+        try { MoveObject(room); }
+        catch (MudRuntimeException refusal) { Write(Esc(refusal.Message) + "\n"); return true; }
+        SayToSeers($"{Name} arrives home in a puff of smoke.\n");
+        Look();
+        return true;
     }
 
     /// <summary>
@@ -876,7 +986,7 @@ public class Player : Adventurer
     public void PrepareHome()
     {
         var caller = PreviousObject();
-        if (caller == null || !caller.IsClone || caller.ProgramPath != "/std/player") return;
+        if (caller == null || !caller.IsClone || caller.ProgramPath != "/std/player" || caller.Domain != "") return;
         EnsureHome();
     }
 
@@ -1637,6 +1747,106 @@ public class Player : Adventurer
         Save();
         Write($"You no longer ignore {Esc(Cap(name))}.\n");
         return true;
+    }
+
+    // ---- Keepsakes: a domain's small data on a character (docs/BUILDING.md, "Keeping data") ----
+
+    public const int MaxKeepsakeValue = 256;      // characters of one value
+    public const int MaxKeepsakeKey = 64;         // characters of one key, the domain's name and its dot included
+    public const int MaxKeepsakesPerDomain = 16;  // keys one domain keeps on one character
+
+    /// <summary>
+    /// Why the object that called (PreviousObject(), never an argument) may not use this key on this character, or null if it may. An object
+    /// whose program is under /domains/&lt;name&gt;/ uses only keys "&lt;name&gt;.something"; the engine's own code (/std, /secure; not another
+    /// character's body) any key. Refused outright to sandbox space, both ways: a restricted execution (a wizard's code anywhere on the call
+    /// stack), a caller or a character with a sandbox domain, and a character in the workshop, whose state is thrown away on leaving.
+    /// </summary>
+    private string? KeepsakeRefusal(ObjectRef? caller, string key)
+    {
+        if (caller == null || !caller.IsAlive || RestrictedCaller() != null || caller.Domain != "" || Self.Domain != "") return "sandbox";
+        if (inWorkshop || leavingWorkshop || InSandboxSpace() || FromSandboxSpace(caller)) return "workshop";
+        if (key == null || key.Length == 0 || key.Length > MaxKeepsakeKey || !key.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-')) return "key";
+        var dot = key.IndexOf('.');
+        if (dot <= 0 || dot == key.Length - 1) return "key";
+        var path = caller.ProgramPath;
+        if (path.StartsWith("/std/") || path.StartsWith("/secure/")) return path == PlayerProgram && caller != Self ? "caller" : null;
+        if (!path.StartsWith("/domains/") || path.Contains("..")) return "caller";
+        var rest = path.Substring("/domains/".Length);
+        var slash = rest.IndexOf('/');
+        var domain = slash < 0 ? "" : rest.Substring(0, slash);
+        return domain != "" && key.StartsWith(domain + ".", StringComparison.Ordinal) ? null : "domain";
+    }
+
+    /// <summary>
+    /// True if the caller stands in sandbox space or is carried by a character in the workshop, or the command being run is such a
+    /// character's: a real thing used in a workshop acts for it, and what it does there must not last (docs/SANDBOX.md).
+    /// </summary>
+    private bool FromSandboxSpace(ObjectRef caller)
+    {
+        bool Marked(ObjectRef ob) => ob == Self ? inWorkshop || leavingWorkshop
+            : ob.IsClone && ob.Domain == "" && ob.ProgramPath == PlayerProgram && (ob.Call<bool>("QueryInWorkshop") || ob.Call<bool>("QueryLeavingWorkshop"));
+        for (var e = caller; e != null; e = Environment(e))
+            if (e.Domain != "" || Marked(e)) return true;
+        return ThisPlayer() is { } actor && Marked(actor);
+    }
+
+    /// <summary>
+    /// Keep a string on this character under a key of the calling domain ("parlour.score"), saved with the character; an empty value removes
+    /// the key. False, with nothing changed, if the caller may not use the key (KeepsakeRefusal), the value is longer than MaxKeepsakeValue,
+    /// or the key is new and its domain already keeps MaxKeepsakesPerDomain keys here.
+    /// </summary>
+    public bool SetKeepsake(string key, string value)
+    {
+        if (KeepsakeRefusal(PreviousObject(), key) != null || value == null || value.Length > MaxKeepsakeValue) return false;
+        if (value == "") { keepsakes.Remove(key); return true; }
+        if (!keepsakes.ContainsKey(key))
+        {
+            var prefix = key.Substring(0, key.IndexOf('.') + 1);
+            if (keepsakes.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal)) >= MaxKeepsakesPerDomain) return false;
+        }
+        keepsakes[key] = value;
+        return true;
+    }
+
+    /// <summary>The string kept under a key of the calling domain, or null if there is none or the caller may not read it (the same rule).</summary>
+    public string? QueryKeepsake(string key)
+        => KeepsakeRefusal(PreviousObject(), key) == null && keepsakes.TryGetValue(key, out var value) ? value : null;
+
+    private const int LevelDomainData = 10;
+    private const string DomainDataDaemon = "/secure/domaindata";
+
+    /// <summary>
+    /// domaindata: list the domains that keep data (/secure/domaindata) and how many keys each; domaindata DOMAIN: its keys and values;
+    /// domaindata DOMAIN clear KEY|all: remove them. Level 10, as the other commands that change what the whole game keeps (throttle).
+    /// </summary>
+    private bool CmdDomainData(string args)
+    {
+        if (!IsWizard(LevelDomainData)) return false;
+        var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var daemon = LoadObject(DomainDataDaemon);
+        if (words.Length == 0)
+        {
+            var domains = daemon.Call<List<string>>("QueryDomains") ?? new List<string>();
+            if (domains.Count == 0) { Write("No domain keeps any data.\n"); return true; }
+            Write("Domains that keep data:\n" + string.Concat(domains.Select(d => $"  {Esc(d)} ({daemon.Call<Dictionary<string, string>>("QueryDomainStore", d)?.Count ?? 0} keys)\n")));
+            return true;
+        }
+        if (words.Length == 1)
+        {
+            var store = daemon.Call<Dictionary<string, string>>("QueryDomainStore", words[0]);
+            if (store == null || store.Count == 0) { Write($"The domain {Esc(words[0])} keeps no data.\n"); return true; }
+            WriteRaw($"Data of the domain {words[0]} ({store.Count} keys):\n" +
+                     string.Concat(store.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"  {kv.Key} = {Visible(kv.Value.Length > 300 ? kv.Value.Substring(0, 300) + "..." : kv.Value).Replace("\n", "\\n")}\n")));
+            return true;
+        }
+        if (words.Length == 3 && words[1] == "clear")
+        {
+            var gone = daemon.Call<int>("Clear", words[0], words[2] == "all" ? "" : words[2]);
+            Write(gone < 0 ? "Refused.\n" : $"Removed {gone} key(s) of the domain {Esc(words[0])}.\n");
+            return true;
+        }
+        NotifyFail("Usage: {cmd}domaindata{/} [DOMAIN [{cmd}clear{/} KEY|{cmd}all{/}]]");
+        return false;
     }
 
     // ---- The workshop (docs/SANDBOX.md section 3) ----

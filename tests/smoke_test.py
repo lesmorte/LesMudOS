@@ -844,6 +844,7 @@ public class Beacon : Item
         check("wizard homes: a home that exists is not announced again", carol.command("pwd"), "level is now 2", absent=("has been created",))
         carol.send("quit")
         carol.read_until("Goodbye")
+        os.remove(os.path.join(wiz_dir, "carol", "workroom.cs"))  # the workroom made with the home (docs/BUILDING.md, "Your workroom")
         os.rmdir(os.path.join(wiz_dir, "carol"))
         carol = Client("carol")
         text = carol.read_until("> ")

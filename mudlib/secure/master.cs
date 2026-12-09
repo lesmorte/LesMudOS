@@ -36,9 +36,9 @@ public class Master : MudObject, IMaster
         if (caller.Domain != "") return false;
         if (path == WizList) return IsWizList(caller);
         if (path == LostProperty || path == LegacyVault) return !caller.IsClone && caller.ProgramPath == LostProperty;
-        // The history daemons (and the register of finds, the register of room numbers and the publication register) each own the
-        // save file of their own name.
-        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or Publish) return !caller.IsClone && caller.ProgramPath == path;
+        // The history daemons (and the register of finds, the register of room numbers, the domains' data and the publication register)
+        // each own the save file of their own name.
+        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or Publish) return !caller.IsClone && caller.ProgramPath == path;
         return path.StartsWith("/players/") && IsPlayerBody(caller);
     }
 
@@ -308,7 +308,7 @@ public class Master : MudObject, IMaster
     private static readonly HashSet<string> ProtectedVerbs = new()
     {
         "password", "quit", "save", "promote", "submit", "submissions", "submission", "approve", "reject", "withdraw", "revoke",
-        "edit", "delete", "rmdir", "copy", "move", "rename", "mkdir", "update", "shutdown", "goto",
+        "edit", "delete", "rmdir", "copy", "move", "rename", "mkdir", "update", "shutdown", "goto", "home",
     };
 
     // What a workshop's rooms may do to a visitor besides reading: walk them through an exit as /std/room does (the visitor's body
@@ -332,7 +332,8 @@ public class Master : MudObject, IMaster
         ["/secure/chronicle"] = new() { "YearLength", "DateFor", "DateText", "DateOfTimestamp", "DateCommand" },
         ["/secure/events"] = new() { "PreviewEss", "ClassName", "Describe" },
         ["/secure/ranks"] = new() { "PriceFor" },
-        ["/secure/roster"] = new() { "Visible" }, // answers "visible" to a direct call from sandbox code (docs/specs/who-and-visibility.md section 6)
+        ["/secure/roster"] = new() { "Visible" },
+        ["/secure/gmcp"] = new() { "Content" }, // checks the sandbox space itself: only to players in the caller's own (docs/BUILDING.md) // answers "visible" to a direct call from sandbox code (docs/specs/who-and-visibility.md section 6)
     };
 
     private static bool ReadOnly(string function)

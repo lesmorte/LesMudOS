@@ -9,6 +9,10 @@ and `cd` with no argument goes there. You may create, edit, copy, move,
 rename, delete and remove anything under your home, and `update`, `clone` and
 `goto` the rooms, creatures and items you write there, at any wizard level.
 
+Your home holds your workroom, `workroom.cs`, made from a template when you
+became a wizard (and again if it is missing); `home` takes you there, and
+nothing ever writes over it. See docs/BUILDING.md, "Your workroom".
+
 Other wizards' homes can be read by every wizard; changing them needs wizard
 level 5. The home directory itself, `/wiz`, and files placed directly in `/wiz`
 can be changed only by a level-10 wizard.
