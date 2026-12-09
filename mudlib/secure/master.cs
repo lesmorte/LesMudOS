@@ -55,6 +55,10 @@ public class Master : MudObject, IMaster
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/crafting" && path != null && !path.Contains("..")
            && (path == "/crafting" || path == "/recipes" || path.StartsWith("/crafting/") || path.StartsWith("/recipes/"));
 
+    // The credits daemon reads the directories of the area a player stands in, to count who made its files (`credits all`); it reads names only.
+    private bool IsCreditsDaemon(ObjectRef ob, string? path)
+        => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/credits" && path != null && !path.Contains("..") && path.StartsWith("/domains/") && RestrictedCaller() == null;
+
     // A player body is a clone of /std/player made by the real game. A copy cloned by sandbox code is a sandbox object, not a body.
     private static bool IsPlayerBody(ObjectRef ob) => ob.IsClone && ob.ProgramPath == PlayerProgram && ob.Domain == "";
 
@@ -89,7 +93,7 @@ public class Master : MudObject, IMaster
             case "throttle-setting": return !caller.IsClone && caller.Domain == "" && caller.ProgramPath == Throttle;
             case "save-names": return IsRoster(caller) && arg == "/players";
             case "get-dir":
-                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
+                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
             case "read-file": return IsPlayerBody(caller) || IsPublisher(caller);
             case "write-file":
             case "make-dir":
