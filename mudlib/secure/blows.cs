@@ -3,7 +3,7 @@
 /// maximum Vitality it really took. Four tiers (under 10%, under 25%, under 40%, 40% and over); each cell is "the verb you read | the verb the
 /// others read | what follows the target". The line is built by Living.Attack: "You {verb} {the target}{how}." / "{Name} {verbs} you{how}.".
 ///
-/// Which ladder: a creature-only natural kind (bite, claw, gore, kick, slam, lash, touch, spit, thorns) has its own; else a ranged piercing blow
+/// Which ladder: a creature-only natural kind (bite, claw, gore, kick, slam, lash, touch, spit, thorns, sling) has its own; else a ranged piercing blow
 /// is archery (the words a bow always had, unchanged); else a melee or thrown blow takes the ladder of its damage type; else (fists, or an attack
 /// with no tags at all) the plain ladder, which is the game's old words. Tuning a word is one line below. Everything here is a pure function of
 /// its arguments over frozen tables, so a wizard's workshop may read it. Blueprint only; nothing is saved.
@@ -35,7 +35,8 @@ public class BlowWords : MudObject
         Words("touch",    "brush|brushes|",      "touch|touches|",   "chill|chills| deeply",   "wither|withers| utterly");
         Words("spit",     "spatter|spatters|",   "splash|splashes|", "splash|splashes| thickly", "drench|drenches| completely");
         Words("thorns",   "prick|pricks|",       "pepper|peppers|",  "pepper|peppers| thickly", "riddle|riddles| with thorns");
-        Natural("bite claw gore kick slam lash touch spit thorns");
+        Words("sling",    "graze|grazes|",       "pelt|pelts|",      "pelt|pelts| hard",       "batter|batters| brutally");
+        Natural("bite claw gore kick slam lash touch spit thorns sling");
         return true;
     }
 

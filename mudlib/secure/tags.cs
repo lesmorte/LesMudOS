@@ -45,7 +45,7 @@ public class TagRegistry : MudObject
     {
         Family("reach",    Exclusive, Active,   "weapon creature action", "melee ranged thrown");
         Family("damage",   Exclusive, Active,   "weapon creature action", "blunt slashing piercing");
-        Family("kind",     Exclusive, Active,   "weapon creature action", "dagger sword spear axe mace staff bow pick club bite claw gore kick slam lash touch spit thorns");
+        Family("kind",     Exclusive, Active,   "weapon creature action", "dagger sword spear axe mace staff bow pick club bite claw gore kick slam lash touch spit thorns sling");
         Family("armour",   Exclusive, Active,   "armour",                  "light medium heavy shield trinket");
         Family("material", Exclusive, Active,   "weapon armour",           "cloth leather wood iron steel bone stone");
         Family("rank",     Exclusive, Active,   "creature",                "elite boss");
@@ -60,6 +60,7 @@ public class TagRegistry : MudObject
         Implied("bite",   "melee", "piercing");  Implied("claw",  "melee", "slashing");  Implied("gore",  "melee", "piercing");
         Implied("kick",   "melee", "blunt");     Implied("slam",  "melee", "blunt");     Implied("lash",  "melee", "blunt");
         Implied("touch",  "melee", "blunt");     Implied("spit",  "ranged", "blunt");    Implied("thorns", "ranged", "piercing");
+        Implied("sling",  "ranged", "blunt");
         Ladder("melee", "blunt");  Ladder("melee", "slashing");  Ladder("melee", "piercing");  Ladder("ranged", "piercing");
         return true;
     }

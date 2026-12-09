@@ -439,14 +439,14 @@ NAME_WORDS = (
     ("axe", "axe", "slashing"), ("claw", "claw", "slashing"), ("swipe", None, "slashing"), ("rak", None, "slashing"),
     ("hammer", "mace", "blunt"), ("mace", "mace", "blunt"), ("club", "club", "blunt"), ("staff", "staff", "blunt"), ("bash", None, "blunt"),
     ("smash", None, "blunt"), ("pommel", None, "blunt"), ("kick", "kick", "blunt"), ("slam", "slam", "blunt"), ("lash", "lash", "blunt"),
-    ("touch", "touch", "blunt"), ("fist", None, "blunt"),
+    ("touch", "touch", "blunt"), ("fist", None, "blunt"), ("sling", "sling", "blunt"),
 )
 WEAPON_NAME_WORDS = (("sword", "sword"), ("sabre", "sword"), ("dagger", "dagger"), ("dirk", "dagger"), ("spear", "spear"), ("axe", "axe"), ("mace", "mace"),
                      ("staff", "staff"), ("bow", "bow"), ("longbow", "bow"), ("recurve", "bow"))
 # A carried weapon a description may name, and the kind an action must then have. Natural weapons (teeth, claws) are not carried.
 CARRIED_WORDS = (("sword", "sword"), ("sabre", "sword"), ("longsword", "sword"), ("greatsword", "sword"), ("cutlass", "sword"), ("dagger", "dagger"), ("knife", "dagger"),
                  ("spear", "spear"), ("axe", "axe"), ("cleaver", "axe"), ("hatchet", "axe"), ("mace", "mace"), ("hammer", "mace"), ("club", "club"), ("cudgel", "club"),
-                 ("pick", "pick"), ("staff", "staff"))
+                 ("pick", "pick"), ("staff", "staff"), ("sling", "sling"))
 
 
 def read_registry(lib):
