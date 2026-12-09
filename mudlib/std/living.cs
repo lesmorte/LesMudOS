@@ -512,9 +512,12 @@ public abstract class Living : Thing
     /// if any, becomes an enemy. A player with verbose on is shown the damage actually done: the one who dealt it "(+N damage)",
     /// the one who took it "(-N damage)", each on a line of its own, because the caller has no line to put it on.
     /// Attacks that have a combat line use ApplyDamage and FinishDamage and put DamageNote on that line instead.
+    /// Armour does not apply (the damage is not a blow); a death by it is the ordinary death, with the call's source as the killer. In a Safe room
+    /// it does nothing: a calm lies over the place, and a collapse, a blast or a trap does not break it (tests/damage_test.py).
     /// </summary>
     public void TakeDamage(int amount, ObjectRef? from)
     {
+        if (Dead || Environment() is { } here && here.Call<bool>("QuerySafe")) return;
         var applied = ApplyDamage(amount, from);
         if (applied >= 0)
         {
@@ -551,7 +554,7 @@ public abstract class Living : Thing
     public void FinishDamage(ObjectRef? from)
     {
         if (absorbed.Length > 0) { var text = absorbed.ToString(); absorbed.Clear(); Tell(text); }
-        if (!Dead && hp <= 0) Die(from);
+        if (!Dead && Vitality <= 0) Die(from); // the property, not the field: a creature whose Vitality was never read has hp -1, which means full
     }
 
     /// <summary>

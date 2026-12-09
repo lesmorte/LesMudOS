@@ -121,6 +121,7 @@ Combat has no rounds. Each fighter has its own clock, described fully in [COMBAT
 - `Living.Die(ObjectRef? killer)` is virtual and calls `ResetCombat()`. See monsters, players and corpses below.
 - Players cannot fight each other: `CanFight` refuses with "Players cannot fight each other." Monsters do not regenerate.
 - `Living.Heal(int amount)`, `Living.TakeDamage(int amount, ObjectRef? from)`.
+- `TakeDamage` is the damage of an event that has no blow: a collapse, a blast, a trap that a room or a creature sets off on everything in the room (call it once for each living thing there). Armour does not reduce it. It does nothing to a dead thing, for an amount of 0 or less, or in a Safe room (a calm lies over the place). A death by it is the ordinary death of the kind of creature that takes it: a player leaves a corpse with the belongings and wakes where the dead wake (a link-dead body is removed at once), a monster dies with its line, its corpse and its loot, and the players who had hurt it share its experience. `from` is the source that is named as the killer; it may be null. `tests/damage_test.py` holds each of these.
 
 The creature API is `BaseReaction` and `AddCombatAction(id, name, preparation, recovery, windUp, damageMultiplier, reactionMod, strike, kind)`; see BUILDING.md for compiled templates.
 
