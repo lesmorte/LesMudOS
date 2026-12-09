@@ -61,6 +61,13 @@ public class World : MudObject
     /// <summary>Quests given before the quest journal was kept: quest id to the path of its giver. Old saves only.</summary>
     protected Dictionary<string, string> LegacyQuestGivers = new();
 
+    /// <summary>
+    /// The text file a wizard's workroom (/wiz/&lt;name&gt;/workroom.cs) is made from, once, when it does not exist (docs/BUILDING.md, "Your
+    /// workroom"). In it $NAME$ is the wizard's name, $HOME$ their home directory and $OUT$ the start room. The engine's own is neutral.
+    /// </summary>
+    protected string WorkroomTemplate = DefaultWorkroomTemplate;
+    private const string DefaultWorkroomTemplate = "/std/workroom_template.txt";
+
     public string QueryGameName() => GameName;
     public string QueryWorldName() => WorldName;
     public string QueryStartRoom() => StartRoom;
@@ -78,4 +85,5 @@ public class World : MudObject
     public string QueryHelpRanks() => HelpRanks;
     public string QueryHelpLight() => HelpLight;
     public Dictionary<string, string> QueryLegacyQuestGivers() => new(LegacyQuestGivers);
+    public string QueryWorkroomTemplate() => WorkroomTemplate == "" ? DefaultWorkroomTemplate : WorkroomTemplate;
 }

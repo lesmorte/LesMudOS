@@ -308,7 +308,7 @@ public class Master : MudObject, IMaster
     private static readonly HashSet<string> ProtectedVerbs = new()
     {
         "password", "quit", "save", "promote", "submit", "submissions", "submission", "approve", "reject", "withdraw", "revoke",
-        "edit", "delete", "rmdir", "copy", "move", "rename", "mkdir", "update", "shutdown", "goto",
+        "edit", "delete", "rmdir", "copy", "move", "rename", "mkdir", "update", "shutdown", "goto", "home",
     };
 
     // What a workshop's rooms may do to a visitor besides reading: walk them through an exit as /std/room does (the visitor's body

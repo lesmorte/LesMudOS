@@ -309,6 +309,7 @@ public class Player : Adventurer
         AddAction("rmdir", CmdRmdir);
         AddAction("update", CmdUpdate);
         AddAction("clone", CmdClone);
+        AddAction("home", CmdHome);
         AddAction("mudstat", CmdMudstat);
         AddAction("shutdown", CmdShutdown);
         AddAction("submit", CmdSubmit);
@@ -555,6 +556,17 @@ public class Player : Adventurer
 
     private bool CmdHelp(string args)
     {
+        if (args.Trim().ToLowerInvariant() is "home" or "workroom" && IsWizard(LevelFiles))
+        {
+            Write($"Home: {{cmd}}home{{/}} takes you to your workroom, {Esc(WorkroomPath)}.cs, a room of your own in your workshop: nothing done there is saved,\n" +
+                  "  and you come out as you went in. It was made for you from a template when you became a wizard; nothing ever writes over it, and if you\n" +
+                  "  delete it, {cmd}home{/} makes a fresh one. {cmd}read note{/} there is a first lesson in building.\n" +
+                  "  {cmd}edit ~/workroom{/} changes it, {cmd}update ~/workroom{/} loads your change (you stay in the room and see it). If your change does not\n" +
+                  "  compile, {cmd}home{/} says so, shows the errors and leaves you where you are.\n" +
+                  "  Leave by its exit ({cmd}out{/} in the template) or {cmd}goto{/} a room of the game. Not in the middle of a fight.\n" +
+                  "  Another wizard's workshop is visited with {cmd}goto{/} one of its rooms; its text is marked as theirs.\n");
+            return true;
+        }
         if (args.Trim().ToLowerInvariant() is "credit" or "credits")
         {
             Write("Credits: {cmd}credit{/} says who made the room you are in, and the place it comes from if it comes from somewhere. {cmd}credit{/} THING says it of a creature, a person or an item here or carried;\n" +
@@ -655,6 +667,7 @@ public class Player : Adventurer
               "          {cmd}list{/} [<dir>]               list a directory (also: ls)\n" +
               "          {cmd}cat{/} <file>                 show a file with line numbers\n" +
               "          {cmd}goto{/} <room path or player> move yourself to a room or to a player\n" +
+              "          {cmd}home{/}                       go to your own workroom, ~/workroom.cs ({cmd}help home{/})\n" +
               "          {cmd}stat{/} <thing|me|here>       show the numbers of a creature, item or room\n" +
               "          {cmd}invis{/} / {cmd}vis{/}                hide yourself from mortals and lower wizards / be seen again (saved; {cmd}score{/} reminds you)\n" +
               $"          Your home directory is {{cmd}}{HomePath}{{/}}; ~ in a path means it. In your home you may use every file\n" +
@@ -858,14 +871,105 @@ public class Player : Adventurer
     /// </summary>
     private void EnsureHome()
     {
-        if (!ready || QueryWizLevel() < LevelFiles) return;
+        if (EnsureHomeDirectory()) EnsureWorkroom(out _); // a wizard without a workroom gets one; here a reason it cannot be made is not news
+    }
+
+    /// <summary>The directory part of EnsureHome: true if the home is there (or has just been made).</summary>
+    private bool EnsureHomeDirectory()
+    {
+        if (!ready || QueryWizLevel() < LevelFiles) return false;
         try
         {
             MakeDir(WizRoot);
             if (MakeDir(HomePath))
                 TellObject(Self, $"Your wizard home directory, {{cmd}}{Esc(HomePath)}{{/}}, has been created. Type {{cmd}}cd ~{{/}} to go there; ~ in any path means your home.\n");
+            return true;
         }
-        catch (MudRuntimeException) { /* the home is retried at the next login or promotion */ }
+        catch (MudRuntimeException) { return false; /* the home is retried at the next login or promotion */ }
+    }
+
+    // ---- The workroom (docs/BUILDING.md, "Your workroom") ----
+
+    private const string WorkroomName = "workroom";
+    private const string EngineWorkroomTemplate = "/std/workroom_template.txt"; // if the world's template is missing or empty
+
+    /// <summary>This wizard's workroom, /wiz/&lt;name&gt;/workroom (an object path; the file is that with .cs). From the body's own name only.</summary>
+    private string WorkroomPath => HomePath + "/" + WorkroomName;
+
+    /// <summary>A name the workroom can be made for: two to sixteen letters a to z, so that it is safe in a path, an identifier and a string literal.</summary>
+    private static bool PlainName(string name) => name.Length is >= 2 and <= 16 && name.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z');
+
+    /// <summary>
+    /// Make this wizard's workroom from the world's template if there is no file there (at login, on promotion, and on home). A file that is
+    /// there is never written over, whatever is in it: it is the wizard's. The path and every word put into the file come from this body's own
+    /// name and the world's settings, never from typed text or an argument, so no command or call can make it write anywhere but this
+    /// wizard's own home; and the master refuses the write to every execution with sandbox code on the stack (docs/SANDBOX.md section 3).
+    /// Returns null when the workroom is there (made is true if it has just been made), else the reason it could not be made.
+    /// </summary>
+    private string? EnsureWorkroom(out bool made)
+    {
+        made = false;
+        if (!ready || QueryWizLevel() < LevelFiles) return "You are not a wizard.";
+        if (!PlainName(Name)) return $"A workroom is made only for a name of the plain letters a to z. Write your own room in {{cmd}}{Esc(HomePath)}{{/}} and {{cmd}}goto{{/}} it.";
+        var file = WorkroomPath + ".cs";
+        try { if (ReadFile(file) != null) return null; }
+        catch (MudRuntimeException) { return null; } // something is there that cannot be read (too large): it is the wizard's, and is left alone
+        var text = WorkroomText();
+        if (text == null) return "There is no workroom template to make your workroom from. Tell an administrator.";
+        try { WriteFile(file, text); }
+        catch (MudRuntimeException problem) { return $"Your workroom could not be made: {Esc(problem.Message)}"; }
+        made = true;
+        TellObject(Self, "A workroom has been made for you, {cmd}~/workroom.cs{/}: type {cmd}home{/} to go there, and {cmd}help home{/} for more.\n");
+        return null;
+    }
+
+    /// <summary>The world's workroom template (docs/GAMES.md, WorkroomTemplate), or the engine's, with this wizard's name, home and way out in it.</summary>
+    private string? WorkroomText()
+    {
+        string? Template(string? path)
+        {
+            if (path == null || !path.StartsWith("/") || path.Contains("..")) return null;
+            try { return ReadFile(path) is { Length: > 0 } text ? text : null; }
+            catch (MudRuntimeException) { return null; }
+        }
+        var template = Template(WorldConfig().Call<string>("QueryWorkroomTemplate")) ?? Template(EngineWorkroomTemplate);
+        if (template == null) return null;
+        var start = StartRoom;
+        if (!start.StartsWith("/") || start.Contains("..") || !start.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '-')) start = "/std/void";
+        return template.Replace("$NAME$", Cap(Name)).Replace("$HOME$", HomePath).Replace("$OUT$", start);
+    }
+
+    /// <summary>
+    /// home: a wizard goes to their own workroom, made from the template first if there is none. The move is the wizard's own command, as
+    /// goto's is, so the master checkpoints them on the way into sandbox space and every rule of the workshop holds (docs/SANDBOX.md
+    /// section 3). There is no "home NAME": another wizard's workshop is visited with goto, by its own rules.
+    /// </summary>
+    private bool CmdHome(string args)
+    {
+        if (!IsWizard(LevelFiles)) return false;
+        if (args.Trim() != "") { NotifyFail("Usage: {cmd}home{/} (your own workroom; another wizard's rooms are reached with {cmd}goto{/})"); return false; }
+        if (QueryInCombat()) { Write("You cannot go home in the middle of a fight.\n"); return true; }
+        EnsureHomeDirectory();
+        if (EnsureWorkroom(out var made) is { } why) { Write(why + "\n"); return true; }
+        // A workroom deleted after it was loaded keeps its compiled program (and perhaps its room): the fresh file replaces them, as update would.
+        if (made)
+            try { if (FindObject(WorkroomPath) != null) CmdUpdate(WorkroomPath); else UpdateProgram(WorkroomPath); }
+            catch (MudRuntimeException problem) { Write("*** " + Esc(problem.Message) + "\n"); } // what was loaded stays
+        ObjectRef room;
+        try { room = LoadObject(WorkroomPath); }
+        catch (MudRuntimeException problem)
+        {
+            Write((problem.Message.StartsWith("Failed to compile") ? "Your workroom does not compile" : "Your workroom could not be loaded") +
+                  ", so you stay where you are. Fix it with {cmd}edit ~/workroom{/}; {cmd}update ~/workroom{/} tries it again.\n*** " + Esc(problem.Message) + "\n");
+            return true;
+        }
+        if (Environment() == room) { Write("You are already in your workroom.\n"); return true; }
+        SayToSeers($"{Name} goes home in a puff of smoke.\n"); // as goto: an invisible wizard is seen to come and go only by those who can see them
+        try { MoveObject(room); }
+        catch (MudRuntimeException refusal) { Write(Esc(refusal.Message) + "\n"); return true; }
+        SayToSeers($"{Name} arrives home in a puff of smoke.\n");
+        Look();
+        return true;
     }
 
     /// <summary>
@@ -876,7 +980,7 @@ public class Player : Adventurer
     public void PrepareHome()
     {
         var caller = PreviousObject();
-        if (caller == null || !caller.IsClone || caller.ProgramPath != "/std/player") return;
+        if (caller == null || !caller.IsClone || caller.ProgramPath != "/std/player" || caller.Domain != "") return;
         EnsureHome();
     }
 

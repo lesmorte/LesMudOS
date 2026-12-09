@@ -1,0 +1,66 @@
+// @inherit /std/room
+//
+// $NAME$'s workroom: $HOME$/workroom.cs
+//
+// This room is yours. It was made for you from a template when you became a
+// wizard, and nothing will ever write over it: change any line you like. It is
+// also a first lesson in building, so each line below says what it does. The
+// builder's guide, docs/BUILDING.md in the engine's documents, explains all of
+// it in full; start with its section "Rooms".
+//
+//   edit ~/workroom      change this file in the line editor (h for help)
+//   update ~/workroom    compile it again and show your change at once
+//   home                 come here from anywhere in the game
+//   out                  leave by the door (or goto any room of the game)
+//
+// The first line above, "// @inherit /std/room", says that this file builds on
+// the engine's standard room, so it has everything a room has.
+
+// One public class per file. The name is free, but it must not be used by any
+// other file, so it carries your name.
+public class $NAME$Workroom : Room
+{
+    // Create() runs once, when the room is loaded: by home, goto, an exit or update.
+    public override void Create()
+    {
+        // Who made this room: the credit command shows it to anyone standing here.
+        SetCredits("$NAME$");
+
+        // The short description: the room's name, the first line of what look shows.
+        ShortDesc = "$NAME$'s Workroom";
+
+        // The long description: what everyone sees on arriving and on typing look.
+        LongDesc = "A quiet, square room with plain white walls and a floor of scrubbed boards. " +
+                   "A broad workbench stands under the only window, scattered with loose pages, a pot of pens " +
+                   "and a little model house that is not finished yet. Shelves of blank ledgers wait along one wall " +
+                   "for whatever comes next, and a note is pinned to the wall beside the door.";
+
+        // An exit: the word a player types, and the path of the room it leads to.
+        // This one leads back into the game, where new characters start.
+        Exits["out"] = "$OUT$";
+
+        // A safe room: no fight can start here.
+        Safe = true;
+
+        // Details: things to look at. Every name in the list, separated by commas, shows the same text.
+        AddDetail("workbench,bench,pages,page,pens,pot", "A sturdy bench of pale wood, scarred by years of work. The loose pages hold sketches of rooms, lists of names, and a map with half of its roads drawn in.");
+        AddDetail("model,house,model house,little house", "A house of card and glue, no bigger than a loaf, with its roof still missing. Someone has written \"build me\" over the door in very small letters.");
+        AddDetail("shelves,shelf,ledgers,ledger", "Ledgers with blank spines, waiting for the rooms, creatures and stories you have not written yet.");
+        AddDetail("window", "The window looks out over the game, which goes about its business without you for now.");
+
+        // A readable: what "read note" shows, and then what "look at note" shows.
+        // {cmd}...{/} marks a word a player can type; it is highlighted on the screen.
+        AddReadable("note,pinned note,paper",
+            "The note reads:\n" +
+            "  This is your workroom, $NAME$: a room of your own, in your home directory. Only\n" +
+            "  wizards can come in, and nothing that happens here follows you out.\n" +
+            "  The room is the file $HOME$/workroom.cs, and it is yours to change:\n" +
+            "    {cmd}edit ~/workroom{/}      open it in the line editor ({cmd}h{/} for help)\n" +
+            "    {cmd}update ~/workroom{/}    load your change; you stay here and see it at once\n" +
+            "    {cmd}home{/}                 come back here from anywhere in the game\n" +
+            "    {cmd}out{/}                  leave by the door ({cmd}goto{/} also takes you anywhere)\n" +
+            "  The builder's guide, docs/BUILDING.md, shows how rooms, creatures and items\n" +
+            "  are written: start with its section Rooms. {cmd}help home{/} says this again.",
+            "A note pinned beside the door, written in a tidy hand. You could {cmd}read{/} it.");
+    }
+}
