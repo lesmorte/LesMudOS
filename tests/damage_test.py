@@ -8,8 +8,8 @@ living thing in it. It has a combat line for nothing, so the checks are about wh
   3. A creature killed by it dies as one killed by a blow: the death line, a corpse with its coins, and experience for the players who had hurt it.
   4. A link-dead body (a dropped connection, inside its window) is hurt and killed like any: the body is gone at once, the corpse is in the room,
      and the next login wakes where the dead wake.
-  5. A Safe room: nobody may fight there, and damage that is not a blow does not land there either (the fix made with this test: before it the
-     call hurt a character in a Safe room).
+  5. A Safe room: nobody may fight there, but this call is not a fight and does not look at the room (a caller that must spare a Safe room asks
+     QuerySafe first).
   6. A wizard is not exempt (a creature may kill one too): the same call kills one in an ordinary room.
   7. A damage of 0 or less does nothing, even to a creature nobody has looked at yet (the fix: FinishDamage read the raw field, -1 for
      "never read, full", and killed it); a call with no source kills like any; a call on a thing that is gone finds nothing.
@@ -227,10 +227,10 @@ def run(work):
     time.sleep(0.4)
     v0 = int(val(s.command("vit me"), "VIT"))
     s.command("hit me 15 setter")
-    check("in a Safe room the call does no damage (nobody may fight there)", str(v0 - int(val(s.command("vit me"), "VIT"))), "0")
+    check("in a Safe room the call still lands (it is not a fight)", str(v0 - int(val(s.command("vit me"), "VIT"))), "15")
     s.command("hit me 99999 setter")
     time.sleep(0.8)
-    check("and it does not kill", s.command("look"), "Safe Calm")
+    check("and it can kill", s.command("look"), absent=("Safe Calm",))
 
     # ---- 6. a wizard is not exempt ----
     w.command("tele " + T + "arena")
