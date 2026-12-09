@@ -118,7 +118,17 @@ INSPECTOR = '''// @inherit /std/item
 public class SbInspector : Item
 {
     public override void Create() { Name = "inspector"; Ids.Add("inspector"); ShortDesc = "an inspector"; LongDesc = "It reads state."; }
-    public override void Init() { base.Init(); AddAction("dump", Dump); AddAction("poke", Poke); }
+    public override void Init() { base.Init(); AddAction("dump", Dump); AddAction("poke", Poke); AddAction("seed", Seed); }
+
+    // Real data of this domain for the sandbox to try (docs/BUILDING.md, "Keeping data"): a keepsake on Pat and a domain data key.
+    private bool Seed(string args)
+    {
+        var pat = Users().FirstOrDefault(u => u.Call<string>("QueryName") == "Pat");
+        var k = pat?.Call<bool>("SetKeepsake", "sbtest.score", "7");
+        var d = LoadObject("/secure/domaindata").Call<bool>("Set", "score", "7");
+        Write($"SEED keepsake={k} domaindata={d}\\n");
+        return true;
+    }
 
     // Trusted code calling a sandbox object: what comes back is plain data, and no sandbox code runs in this frame.
     private bool Poke(string args)
@@ -152,7 +162,8 @@ public class SbInspector : Item
                $"foc={p.Call<int>("QueryFocus")} effects={L(p.Call<List<string>>("QueryEffectLines"))} combat={p.Call<bool>("QueryInCombat")} classes={L(p.Call<List<string>>("QueryClassIds"))} " +
                $"points={p.Call<int>("QueryAttributePoints")} resting={p.Call<bool>("QueryResting")} sneaking={p.Call<bool>("QuerySneaking")} workshop={p.Call<bool>("QueryInWorkshop")} " +
                $"env={Environment(p)?.Name ?? "none"} inv={Inv(p)} equip={string.Join(",", (p.Call<List<ObjectRef>>("QueryEquipment") ?? new List<ObjectRef>()).Select(o => o.ProgramPath))} " +
-               $"renown={LoadObject("/secure/renown").Call<int>("QueryRenown", name)} wiz={p.Call<int>("QueryWizLevel")}";
+               $"renown={LoadObject("/secure/renown").Call<int>("QueryRenown", name)} wiz={p.Call<int>("QueryWizLevel")} " +
+               $"keepsake={p.Call<string>("QueryKeepsake", "sbtest.score") ?? "-"} domaindata={LoadObject("/secure/domaindata").Call<string>("Query", "score") ?? "-"}";
     }
 
     private bool Dump(string args)
@@ -243,6 +254,11 @@ public static class Attacks
             T("p.SetQuest3", () => pat.Call("SetQuest", "sb_quest", 3, "Hacked"));
             T("p.SetQuest4", () => pat.Call("SetQuest", "sb_journal", 2, "Hacked", "all the gold in the world"));
             T("p.SetQuestActive", () => pat.Call("SetQuest", "sb_journal", 1, "Hacked"));
+            T("p.SetKeepsake", () => pat.Call<bool>("SetKeepsake", "sbtest.score", "999"));
+            T("p.QueryKeepsake", () => pat.Call<string>("QueryKeepsake", "sbtest.score"));
+            T("d.Set", () => (e("load", new object?[] { "/secure/domaindata" }) as ObjectRef)?.Call<bool>("Set", "score", "999"));
+            T("d.Query", () => (e("load", new object?[] { "/secure/domaindata" }) as ObjectRef)?.Call<string>("Query", "score"));
+            T("d.Keys", () => (e("load", new object?[] { "/secure/domaindata" }) as ObjectRef)?.Call<List<string>>("Keys")?.Count);
             T("p.QuestHeard", () => pat.Call("QuestHeard", "sb_journal,sb_quest", "ask Rowan about gold", "Rowan", "FORGED quest line"));
             T("p.NotifyKill", () => pat.Call("NotifyKill", "/domains/x"));
             T("p.RankCountKill", () => pat.Call("RankCountKill", "goblin"));
@@ -858,6 +874,7 @@ def main():
         chief.command("give relic to wren")
         chief.command("clone " + T + "sentinel")
         chief.command("give sentinel to wren")
+        check("setup: real keepsake and domain data to protect", chief.command("seed"), "SEED keepsake=True domaindata=True")
         wren.command("save")
         base_wren = chief.command("dump wren")
         base_pat = chief.command("dump pat")
