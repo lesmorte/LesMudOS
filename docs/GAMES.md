@@ -79,3 +79,5 @@ Code under `/std`, `/secure`, `/domains`, `/classes`, `/skills` and `/events` is
 ## Secrets
 
 A game may hide things from players: hidden classes, hidden places, secret societies, the twists of quests. Hidden content never goes into the engine repository, not even its name in a comment or a test: the engine's code speaks of "a hidden class", "the giver", "a hidden faction". Hollowmere's `tools/check-public.sh` checks the engine's current files for every hidden name it knows before an engine change is pushed.
+
+The summons roll of a hidden class counts only creatures whose level is within a window that ends at `TopOrdinaryLevel` (`/secure/hidden`) from below: the highest level of an ordinary creature that is not a boss. It is 11 now; a game that adds a higher ordinary creature raises the constant with the content, and a game's test reads its creature files against it.

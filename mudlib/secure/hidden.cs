@@ -32,7 +32,7 @@ public class HiddenRegister : MudObject
     private const string CorpsePath = "/std/corpse";
 
     /// <summary>The highest level of an ordinary creature that is not a boss. A test reads the creature files and fails if the world gains a higher one.</summary>
-    public const int TopOrdinaryLevel = 9;
+    public const int TopOrdinaryLevel = 11;
     /// <summary>The eligible creature window: from min(level - 1, TopOrdinaryLevel) up to level + WindowAbove.</summary>
     public const int WindowAbove = 2;
     public const int Taken = 1, Declined = 2, Withdrawn = 3;
