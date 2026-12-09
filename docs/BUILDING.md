@@ -923,6 +923,28 @@ The full reference, with every number and the launch recipes as data, is `docs/C
 - **Pricing**: an output's value times its count at most about 60% of its ingredients' values. Run `python3 tests/craft_sim.py`.
 - Every class name in the mudlib must be unique. After editing a data or recipe file, `update` it; the daemon notices within five seconds and writes what it loaded, and any problem or clash, to the driver log.
 
+## Keeping data
+
+Content cannot write files, but a domain (the directory under `/domains`, such as `/domains/parlour/`) can keep small strings in two places. Keys are lower-case letters, digits, `.`, `_` and `-`; an empty value removes a key; every call that is refused returns `false` (or `null`) and changes nothing.
+
+**On a character, saved with them** (a player's score at a parlour game): keys must begin with your domain's name and a dot.
+
+```
+var player = ThisPlayer();
+var best = int.TryParse(player.Call<string>("QueryKeepsake", "parlour.best"), out var b) ? b : 0;
+if (score > best) player.Call<bool>("SetKeepsake", "parlour.best", score.ToString());
+```
+
+**For the whole domain, across every player and restart** (an all-time score list), in `/secure/domaindata`, which saves it in its own file: the store is always your domain's own, so keys need no prefix.
+
+```
+var data = LoadObject("/secure/domaindata");
+var list = data.Call<string>("Query", "halloffame") ?? "";
+data.Call<bool>("Set", "halloffame", list == "" ? entry : list + ";" + entry);   // also Keys(): your keys
+```
+
+The domain is always that of the object that calls (its program path), never an argument: `/domains/parlour/...` reaches `parlour` and nothing else; the engine's own code may use any. Limits: a keepsake value is at most 256 characters, its key at most 64, at most 16 keys per domain on one character; a domain-data value at most 4,000 characters, its key at most 48, at most 32 keys per domain and 1,000,000 characters in the whole file. Nothing from sandbox space gets in or out: a wizard's code is refused both ways, and so is a real object used in a workshop or on a character in the workshop. Players never see either store. A level 10 wizard inspects a domain's data with `domaindata [DOMAIN [clear KEY|all]]`; keepsakes go with the character's save file.
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:

@@ -271,6 +271,7 @@ Commands in `/std/player` and the level each needs:
 | `promote <player> <level>`, `wizards` | 1 |
 | `mudstat` | 1 |
 | `goto <room path or player>`, `stat <me, here or name>` | 1 |
+| `domaindata [<domain> [clear <key>\|all]]` (the data domains keep; BUILDING.md, "Keeping data") | 10 |
 | `home` (your own workroom, `/wiz/<name>/workroom.cs`; BUILDING.md, "Your workroom") | 1 |
 | `heal [<target>]` | 5 |
 | `smite <target>` | 10 |
