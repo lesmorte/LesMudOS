@@ -1071,6 +1071,7 @@ public class CraftingDaemon : Thing
         if (Self.IsClone || PreviousObject() != who || ThisPlayer() != who || !IsPlayerBody(who)) return Say1("");
         EnsureLoaded();
         args = (args ?? "").Trim();
+        if (verb == "mine") verb = "harvest"; // `mine` is `harvest` for a character who prefers the word: a node is gathered with the tool its kind names
         // Darkness (docs/specs/light.md, section 5): no gathering and no crafting where you cannot see what you are doing.
         if (verb is "skin" or "bleed" or "harvest" or "craft" or "combine" && Environment(who) is { } here && LoadObject("/secure/light").Call<int>("QueryLevel", here) < 0)
             return Say1("It is too dark to see what you are doing.");
