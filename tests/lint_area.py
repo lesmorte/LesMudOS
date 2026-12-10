@@ -401,9 +401,17 @@ def number_assign(toks, name):
 
 
 def spawn_paths(toks):
-    """The path of every AddSpawn("path"...) with a plain literal."""
-    return [at(toks, k + 2)[1].raw for k in range(len(toks))
-            if is_id(toks[k], "AddSpawn") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and not at(toks, k + 2)[1].interp]
+    """The path of every AddSpawn("path"...) with a plain literal, and every such path of an AddSpawnOneOf(count, "path", "path"...)."""
+    out = [at(toks, k + 2)[1].raw for k in range(len(toks))
+           if is_id(toks[k], "AddSpawn") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and not at(toks, k + 2)[1].interp]
+    for k in range(len(toks)):
+        if is_id(toks[k], "AddSpawnOneOf") and is_op(at(toks, k + 1), "("):
+            j = k + 2
+            while j < len(toks) and not is_op(toks[j], ";"):
+                if is_str(toks[j]) and not toks[j][1].interp:
+                    out.append(toks[j][1].raw)
+                j += 1
+    return out
 
 
 def hidden_exits_in(toks):
@@ -926,7 +934,7 @@ def run(root, flt, extra=()):
                     report(p, 16, ERROR, f"Light {light} is not an integer from -3 to 1")
                 if light < 0 and not re.search(r"\bDarkDesc\s*=", src.text):
                     report(p, 16, ERROR, "a dark room (Light below 0) has no DarkDesc")
-                spawned = re.findall(r'AddSpawn\(\s*"([^"]+)"', src.text)
+                spawned = spawn_paths(src.toks)
                 if light < 1 and any(lib.is_file(sp) and "AddStock(" in lib.source(sp).text for sp in spawned):
                     report(p, 16, WARN, "a room with a shopkeeper is below Light 1")
                 if re.search(r"\bWet\s*=\s*true", src.text) and any(lib.is_file(sp) and lib.source(sp).inherit in ("/std/wall_light",) for sp in spawned):

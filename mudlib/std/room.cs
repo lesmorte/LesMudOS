@@ -35,7 +35,8 @@ public abstract class Room : MudObject
 
     private sealed class Spawn
     {
-        public string Path = "";
+        /// <summary>One path, or several to pick from at random each time one is cloned (AddSpawnOneOf).</summary>
+        public string[] Paths = Array.Empty<string>();
         public int Count;
         public List<ObjectRef> Handles = new();
     }
@@ -139,7 +140,24 @@ public abstract class Room : MudObject
     /// <summary>The room should contain this many of these. Cloned in now, topped up at each reset.</summary>
     protected void AddSpawn(string path, int count = 1)
     {
-        var spawn = new Spawn { Path = path, Count = count };
+        AddSpawns(new[] { path }, count);
+    }
+
+    /// <summary>
+    /// The room should contain this many, each one picked at random from the paths: AddSpawnOneOf(1, "/domains/x/wolf", "/domains/x/fox").
+    /// Every path named has the same chance; name one twice to make it twice as likely. The pick is made when the room loads and again each
+    /// time one is replaced; one that is still there is never changed for another. All the rest is as AddSpawn.
+    /// </summary>
+    protected void AddSpawnOneOf(int count, params string[] paths)
+    {
+        if (paths.Length == 0) throw new MudRuntimeException("AddSpawnOneOf needs at least one path");
+        foreach (var path in paths.Distinct()) LoadObject(path); // a path that does not exist stops the room now, as AddSpawn's would, not on the day it is picked
+        AddSpawns(paths.ToArray(), count);
+    }
+
+    private void AddSpawns(string[] paths, int count)
+    {
+        var spawn = new Spawn { Paths = paths, Count = count };
         spawns.Add(spawn);
         Fill(spawn, true);
         ArmReset();
@@ -591,7 +609,7 @@ public abstract class Room : MudObject
     public string Stat()
     {
         var text = new StringBuilder($"{Self.Name}: {ShortDesc}\n  Safe {Safe}, logout room {LogoutRoom}, reset every {ResetSeconds}s\n  Light base {Light}, now {QueryLight()} ({QueryLightState()}){(Wet ? ", wet" : "")}\n");
-        foreach (var spawn in spawns) text.Append($"  Spawn {spawn.Path} x{spawn.Count}: {spawn.Handles.Count(h => h.IsAlive)} alive\n");
+        foreach (var spawn in spawns) text.Append($"  Spawn {(spawn.Paths.Length == 1 ? "" : "one of ")}{string.Join(", ", spawn.Paths)} x{spawn.Count}: {spawn.Handles.Count(h => h.IsAlive)} alive\n");
         foreach (var encounter in encounters) text.Append($"  Encounter {encounter.Path} {encounter.Percent}%\n");
         foreach (var exit in Exits) text.Append($"  Exit {exit.Key} -> {exit.Value}{(locks.ContainsKey(exit.Key) ? " (locked)" : "")}\n");
         foreach (var gate in gates) text.Append($"  Gated exit {gate.Key} -> {gate.Value.Path} (gate {gate.Value.Key})\n");
@@ -1194,7 +1212,7 @@ public abstract class Room : MudObject
         {
             try
             {
-                var thing = CloneObject(spawn.Path);
+                var thing = CloneObject(spawn.Paths[spawn.Paths.Length == 1 ? 0 : Random(spawn.Paths.Length)]);
                 MoveObject(thing, Self);
                 if (thing.Call<bool>("IsMonster")) thing.Call("SetSpawnSlot", Self, key);
                 spawn.Handles.Add(thing);

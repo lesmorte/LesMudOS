@@ -202,6 +202,14 @@ public abstract class Living : Thing
 
     public virtual bool QueryPeaceful() => false;
 
+    /// <summary>
+    /// Why this creature may not be attacked by that one just now, as a whole sentence for the attacker to read ("The gate is between you."), or
+    /// null if it may. Override it for a creature that is out of reach for a time: behind its guards, across a chasm. It is asked whenever a fight
+    /// would start (kill, a skill or spell aimed at it, the pick of something unseen in the dark, a creature that would join in). It does not end a
+    /// fight that is already on, and it does not stop TakeDamage, which is no fight. For one that can never be attacked use Peaceful.
+    /// </summary>
+    public virtual string? FightRefusal(ObjectRef attacker) => null;
+
     /// <summary>How this creature is named in combat messages: "a large rat", "Keith".</summary>
     public virtual string QueryLabel() => Short() ?? Name;
 
@@ -1003,6 +1011,7 @@ public abstract class Living : Thing
         if (room == null || Environment(enemy) != room) return "That is not here.";
         if (room.Call<bool>("QuerySafe")) return "A calm lies over this place; nobody may fight here.";
         if (enemy.Call<bool>("QueryPeaceful")) return $"{Cap(enemy.Call<string>("QueryLabel") ?? "It")} is no threat to you.";
+        if (enemy.Call<string>("FightRefusal", Self) is { Length: > 0 } refusal) return refusal;
         return null;
     }
 
