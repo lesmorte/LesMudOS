@@ -71,7 +71,7 @@ public class PtProbe : Thing
                     var ob = Present(w[0].Replace('_', ' '), me);
                     if (ob == null) { Write("PQ none\n"); return true; }
                     var r = ob.Call(w[1], w.Skip(2).Select(Arg).ToArray());
-                    if (w[1] == "QuerySpoilsAt") r = (ob.Call<long>("QuerySpoilsAt") - Time()).ToString(); // seconds from now
+                    if (w[1] == "QuerySpoilsAt") { var at = ob.Call<long>("QuerySpoilsAt"); r = (at == 0 ? 0 : at - Time()).ToString(); } // seconds from now; 0 for never
                     Write("PQ " + Show(r) + "\n");
                     return true;
                 }
@@ -207,7 +207,7 @@ def run():
     print("\n=== never spoils")
     w.command(f"pmake {T}stone")
     check("a stone is not perishable", pq(w, "stone", "QueryPerishable"), "False")
-    check("it has no time", pq(w, "stone", "QuerySpoilsAt"), "0")
+    check("it has no time", "[" + pq(w, "stone", "QuerySpoilsAt") + "]", "[0]")
     check("nor a property", pq(w, "stone", "QueryState"), "", absent=("spoils",))
     check("look says nothing of freshness", w.command("look at stone"), "A grey stone.", absent=("fresh", "spoiled"))
     check("SpoilNow does nothing to it", pq(w, "stone", "SpoilNow"), "False")
