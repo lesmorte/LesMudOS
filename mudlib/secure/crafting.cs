@@ -1247,7 +1247,7 @@ public class CraftingDaemon : Thing
         switch (job.Verb)
         {
             case "skin":
-                Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {beast.Part} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.");
+                Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {(beast.Part == "pelt" ? "pelt" : "hide")} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.");
                 break;
             case "butcher":
                 var own = corpse.Call<int>("QueryMeatPieces");
