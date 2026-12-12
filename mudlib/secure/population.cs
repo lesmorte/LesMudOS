@@ -101,6 +101,13 @@ public class PopulationRegister : Thing
     {
         if (Self.IsClone) return;
         Name = "population register";
+        CallOut(Flusher, 5); // started at boot, with no player, so what it writes goes to the driver log; it only looks at a list
+    }
+
+    private void Flusher()
+    {
+        FlushLog();
+        CallOut(Flusher, 5);
     }
 
     // ------------------------------------------------------------------
@@ -126,7 +133,7 @@ public class PopulationRegister : Thing
     {
         logQueue.Add("population: " + line);
         while (logQueue.Count > 200) logQueue.RemoveAt(0);
-        if (ThisPlayer() == null) FlushLog(); else CallOut(FlushLog, 0);
+        if (ThisPlayer() == null) FlushLog(); // otherwise the boot-time flusher writes it within five seconds
     }
 
     private void FlushLog()

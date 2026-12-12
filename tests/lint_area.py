@@ -785,6 +785,92 @@ def lint_hidden(lib, p, src, exits, report):
             break
 
 
+def _matches(pattern, path):
+    return path.startswith(pattern[:-1]) if pattern.endswith("*") else pattern == path
+
+
+def lint_generators(lib, everything, report):
+    """Check 21: spawn generators and ranges (docs/BUILDING.md, "Wandering creatures, ranges and generators")."""
+    ranges, listed = {}, {}
+    for ap in everything:
+        if not ap.endswith("/area"):
+            continue
+        text = lib.source(ap).text
+        d = ap[: -len("/area")]
+        for m in re.finditer(r'DefineRange\(\s*"([^"]+)"\s*,\s*"([^"]*)"(?:\s*,\s*except:\s*new\s*(?:string)?\[\]\s*\{([^}]*)\})?', text):
+            pats = [x.strip() for x in m.group(2).split(",") if x.strip()]
+            ranges[d + ":" + m.group(1).lower()] = (pats, re.findall(r'"([^"]+)"', m.group(3) or ""), ap)
+        for m in re.finditer(r'Generators\.Add\(\s*"([^"]+)"\s*\)', text):
+            listed.setdefault(m.group(1), []).append(ap)
+    for key, (pats, excepts, ap) in ranges.items():
+        if not any(any(_matches(pt, q) for pt in pats) and not any(_matches(e, q) for e in excepts) for q in everything):
+            report(ap, 21, WARN, f"range {key} matches no room")
+    for p in everything:
+        src = lib.source(p)
+        if src.inherit != "/std/generator":
+            continue
+        text = src.text
+        areas = listed.get(p, [])
+        if not areas:
+            report(p, 21, ERROR, "no area.cs lists it (Generators.Add in its area)")
+        elif len(areas) > 1:
+            report(p, 21, ERROR, "listed by more than one area: " + ", ".join(areas))
+        d = areas[0][: -len("/area")] if areas else p.rsplit("/", 2)[0]
+        m = re.search(r'\bRange\s*=\s*"([^"]*)"', text)
+        rname = m.group(1) if m else ""
+        key = rname if ":" in rname else d + ":" + rname.lower()
+        rng = ranges.get(key)
+        if not rname:
+            report(p, 21, ERROR, "no Range")
+        elif rng is None:
+            report(p, 21, ERROR, f"range '{rname}' is not defined")
+        pm = re.search(r"\bPopulation\s*=\s*(\d+)", text)
+        pop = int(pm.group(1)) if pm else 0
+        if not 1 <= pop <= 50:
+            report(p, 21, ERROR, f"Population {pop} is outside 1 to 50")
+        rm = re.search(r"\bRespawnSeconds\s*=\s*(\d+)", text)
+        respawn = int(rm.group(1)) if rm else 300
+        if respawn < 30:
+            report(p, 21, ERROR, f"RespawnSeconds {respawn} is below 30")
+        kinds = re.findall(r'\bMake\(\s*"([^"]+)"', text)
+        if not kinds:
+            report(p, 21, ERROR, "makes nothing (no Make line)")
+        gen_wander = re.search(r"\bWander\(\s*(\d+)", text)
+        xp, gold = [], []
+        for k in kinds:
+            if not lib.is_file(k):
+                report(p, 21, ERROR, f"creature {k} does not exist")
+                continue
+            ktext = lib.source(k).text
+            wanders = (int(gen_wander.group(1)) > 0) if gen_wander else bool(re.search(r"\bSetWander\(\s*[1-9]", ktext))
+            if re.search(r"\bBoss\s*=\s*true", ktext) and wanders:
+                report(p, 21, ERROR, f"{k} is a boss that wanders")
+            xm = re.search(r"\bXpValue\s*=\s*(\d+)", ktext)
+            gl = re.search(r"\bGoldMin\s*=\s*(\d+)", ktext)
+            gh = re.search(r"\bGoldMax\s*=\s*(\d+)", ktext)
+            xp.append(int(xm.group(1)) if xm else 0)
+            gold.append(((int(gl.group(1)) if gl else 0) + (int(gh.group(1)) if gh else 0)) / 2)
+        spawn_in = re.findall(r'"(/[^"]+)"', (re.search(r"\bSpawnIn\(([^;]*)\)", text) or re.match("()", "")).group(1))
+        if not spawn_in and rng is not None:
+            spawn_in = [x for x in rng[0] if not x.endswith("*")]
+            if not spawn_in:
+                report(p, 21, ERROR, "no SpawnIn and no single room in the range")
+        for room in spawn_in:
+            if not lib.is_file(room):
+                report(p, 21, ERROR, f"SpawnIn room {room} does not exist")
+                continue
+            rtext = lib.source(room).text
+            if rng is not None and not (any(_matches(pt, room) for pt in rng[0]) and not any(_matches(e, room) for e in rng[1])):
+                report(p, 21, ERROR, f"SpawnIn room {room} is outside its range")
+            if re.search(r"\bSafe\s*=\s*true", rtext):
+                report(p, 21, ERROR, f"SpawnIn room {room} is Safe")
+            if re.search(r"\bNoWander\s*=\s*true", rtext):
+                report(p, 21, ERROR, f"SpawnIn room {room} is NoWander")
+        if pop and xp:
+            per_hour = pop * 3600 / max(30, respawn)
+            report(p, 21, "INFO", f"supply: at most {per_hour:.0f} creatures an hour, about {per_hour * sum(xp) / len(xp):.0f} experience and {per_hour * sum(gold) / len(gold):.0f} gold")
+
+
 def run(root, flt, extra=()):
     """Lint the mudlib at root. extra: more checks, each called as check(lib, everything, report) after the engine's own (a game's lint adds
     its own this way)."""
@@ -969,6 +1055,7 @@ def run(root, flt, extra=()):
     # Checks 17 and 18: tags, and what names and descriptions say about weapons (they read the registry's text; a mudlib without one skips them).
     lint_tags(lib, everything, report)
     lint_words(lib, everything, report)
+    lint_generators(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)

@@ -441,10 +441,53 @@ public class ExampleVillager : Npc
 }
 ```
 
+### Wandering creatures, ranges and generators
+
+A creature can **wander** inside a **range**, and a **generator** can keep a **population** of creatures alive in one. All of it is run by one daemon, `/secure/population`, and costs nothing while no player is in the range (the design is the game's `docs/specs/wandering-and-generators.md`).
+
+**Ranges** are named in the directory's `area.cs`:
+
+```csharp
+DefineRange("meadow", "/domains/example/wood/meadow*");                                    // a path ending in * is every room whose path starts so
+DefineRange("wood", "/domains/example/wood/*", except: new[] { "/domains/example/wood/shrine" }, crowd: 5);
+Generators.Add("/domains/example/wood/gen/wolves");
+```
+
+Several paths may be given, separated by commas. A range is known everywhere as its area's directory and its name (`/domains/example/wood:meadow`); in its own area the name alone is enough. `crowd` is the most wanderers one room may hold (default 3). Always outside every range: for a monster, a `Safe` room; for any creature, a wizard's home (unless the creature belongs to it) and `/std/void`. A room may say `NoWander = true;` (nothing wanders in) or `NoWanderExit("north");` (nothing wanders out that way); neither touches patrols, players or things that flee.
+
+**A wanderer**: in the creature's `Create()`, `SetWander(40, 90);` (a step every 40 to 90 seconds; at least 10; a third argument is the chance of stepping at each turn), and optionally `WanderRange = "meadow";` (default: the rooms of the directory it appeared in) and `MaxSteps = 4;` (a leash). `WanderArrive` and `WanderLeave` are its lines ("{name} wanders in from {from}." / "{name} wanders off {dir}."); in the dark they read "Something comes in." and "Something moves off." At its turn it stays if it is fighting or still has an enemy, hurt, held, or was spoken to in the last `WanderTalkPause` (20) seconds; otherwise it takes one ordinary exit it can use (never a hidden one, a locked one or a closed door), in its range and leash, not into a room holding the crowd, and, if it is aggressive, not into a room where a player is already fighting, never straight back unless that is the only way. An aggressive wanderer that walks in on a player attacks as if the player had walked in. A room's own spawn may wander too; it still counts as that room's.
+
+**A generator** is one small file, listed by its area:
+
+```csharp
+// File: /domains/example/wood/gen/wolves.cs
+// @inherit /std/generator
+public class ExampleWolves : Generator
+{
+    public override void Create()
+    {
+        Range = "wood";                 // required
+        Population = 6;                 // 1 to 50
+        RespawnSeconds = 420;           // 30 or more; a death's replacement is due this long after it, give or take a quarter
+        Make("/domains/example/mob/wolf", weight: 5);
+        Make("/domains/example/mob/ancient_wolf", weight: 1, max: 1);
+        SpawnIn("/domains/example/wood/thicket", "/domains/example/wood/ravine");   // default: the single rooms the range names
+        Wander(60, 120);                // the pace of what it makes; Wander(0, 0) keeps them still
+    }
+}
+```
+
+Also `MaxSteps` (a leash), `FullAtStart = false` (begin empty and fill at the respawn rate), `ArriveInSight` (if every `SpawnIn` room has a player, one may appear in front of them with this line), and three hooks to override: `Made(creature, room)`, `Died(creature, killer)`, `Cleared(killer)`. The rules: the number counted is the living, plus their corpses still lying anywhere, plus replacements due; a new creature appears only in a `SpawnIn` room with no player in it (never the room a player has just walked into) and fewer than the crowd; a kind's file that does not load is logged once and left out until the file or the generator is updated. Creatures of a generator that replaces faster than 300 seconds never carry a hidden class's summons; the register sets that itself.
+
+**Asleep and awake.** A range is awake while a player is in one of its rooms and for 60 seconds after; asleep nothing of it runs. Waking the first time fills it; after more than two minutes asleep, what fell due is made and the wanderers are scattered over loaded rooms with no player, so the world looks as if time had passed. One beat every 5 seconds while anything is awake: at most 40 steps, 5 creatures made and 1 room loaded in a beat, over the whole game. Nothing is saved: after a restart every population starts full.
+
+**Looking.** Every wizard: `population [text]` (each range, its generators with alive, of, due and killed, and the rooms' own spawns), `stat` on a creature (its range, leash and next turn). Level 10: `population wake|sleep|fill|clear GENERATOR`, written to the driver log. Code may ask the register `QueryAlive(generator)`, `QueryCount(range, kind)`, `QueryWhere(generator)` and `QueryState(generator)`; nothing is sent to clients. In a wizard's home all of it works for that home only: at most 5 generators and 50 creatures. Lint (check 21) checks every generator and prints its supply: the most creatures, experience and gold it can give in an hour. For aggressive wanderers keep the time between arrivals in a room (rooms of the range x average pace / wanderers) at 180 seconds or more.
+
 ### A patrol
 
 `/std/patrol` is an `Npc` that walks. `SetRoute(rooms, paceSeconds, loop)` gives it an ordered list of room paths and the seconds between steps; with `loop` false it walks the route there and back, with `loop` true the last room must lead on to the first. Put it in the first room of its route with `AddSpawn`. The people in the rooms read an arrival line and a departure line (`ArriveLine` with `{name}` and `{from}`, `LeaveLine` with `{name}` and `{dir}`; the defaults read "A ranger arrives from the south." and "A ranger leaves north."). The rules:
 
+- Its walking (the lines, the move) is the same code as a wanderer's step (`/std/npc`'s `WalkThrough`).
 - It walks only through **real exits**: an ordinary exit in the room it is in that leads to the next room of the route. A missing exit, a locked exit it has no key for, a closed door, and a hidden exit all stop it (it stays where it is and tries again at the next step; `stat` counts the blocked steps).
 - It does not walk while it is **fighting**, and it stands still for `TalkPauseSeconds` (default 20) after a player uses `talk` or `ask` on it.
 - `DefendPlayers = true`: if a creature is fighting a player in the room the patrol is in (or the patrol arrives where one is), the patrol joins against the creature. A patrol is peaceful (it cannot be attacked) unless you set `Peaceful = false`; give it `Level`, `MaxVitality`, damage and, if you like, combat actions as for any creature.

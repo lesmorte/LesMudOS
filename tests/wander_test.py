@@ -34,7 +34,7 @@ public class WtProbe : Thing
 {
     public override void Create() { Name = "Probe"; Ids.Add("probe"); }
     public override string? Short() => "a probe";
-    public override void Init() { foreach (var v in new[] { "wcall", "wmake", "wwhere", "wtimes", "whurt", "wfight", "wfake", "wgone" }) AddAction(v, Do); }
+    public override void Init() { foreach (var v in new[] { "wcall", "wmake", "wwhere", "wtimes", "whurt", "wfight", "wfake", "wgone", "wfirst", "wrot" }) AddAction(v, Do); }
     private object? Arg(string a)
     {
         if (a == "_") return "";
@@ -86,6 +86,8 @@ public class WtProbe : Thing
                     return true;
                 }
                 case "whurt": { foreach (var u in Children(w[0])) u.Call("TakeDamage", int.Parse(w[1]), null); Write("W hurt\n"); return true; }
+                case "wfirst": { var u = Children(w[0]).FirstOrDefault(); Write("W " + (u == null ? "none" : Show(u.Call(w[1]))) + "\n"); return true; }
+                case "wrot": { foreach (var c in AllInventory(Environment(me)!).Where(o => o.Call<bool>("IsCorpse"))) c.Call("SetTimers", 0, 1, 1); Write("W rot\n"); return true; }
                 case "wgone": { foreach (var u in Children(w[0])) u.Call("WanderOff"); Write("W gone\n"); return true; }
                 case "wfight": { foreach (var u in Children(w[0])) u.Call("BeginFight", me, true); Write("W fight\n"); return true; }
                 case "wfake":
