@@ -847,6 +847,16 @@ public class ExampleKey : Item
 }
 ```
 
+### Perishable items
+
+Any item can spoil: set `SpoilSeconds` in `Create()` (0, the default, never spoils). The time it spoils is written into the item's own property `spoils` (Unix seconds) the moment it is made and saved with it, so it counts in real time, logged in or not, through a logout, a restart and a stack; a saved time can be kept or brought earlier but never pushed later than a fresh item's. Each perishable item has one call-out, for its next moment; an item that never spoils has none.
+
+- **Freshness.** `look` adds "It is fresh." / "It has a few minutes left." (under a quarter of an hour) / "It is turning." (under a fifth of its time) / "It has spoiled." `QueryFreshness()`, `QuerySpoilsAt()`, `QuerySpoiled()`.
+- **Spoiled.** Its holder is told once ("Your rabbit meat has spoiled."), not if it spoiled while put away. It is then named "a spoiled ..." (a type may say it better: override `SpoiledName` and `SpoiledPlural`), is worth nothing (so no shop takes it), is refused by `eat`, `drink` and `apply` and by every recipe, and never stacks with fresh ones. `SpoiledAfterSeconds` later (a day by default) it rots away. Override `Spoiled()` for anything more.
+- **Stacks.** Two stacks of different ages still merge; the merged stack takes the earlier time (a stack spoils when its oldest piece does), and split halves share it.
+- **Refusing a use.** `QueryUseRefusal(verb)` returns why the thing cannot be eaten, drunk or applied with that verb, or ""; raw meat says "You would rather cook it first." Override it for your own.
+- **Testing.** Trusted code (and so a wizard's tool in a domain) can call `SpoilNow()`.
+
 ### Quality and stacks
 
 Every item has a **quality** and a **quantity**, kept with it wherever it is saved (a character's inventory, the lost-property store). Quality is a number from 0 to 5, `Item.Poor`, `Common` (the default), `Fine`, `Excellent`, `Masterwork`, `Legendary`; players see it as a word in front of the name ("a fine wolf skin", nothing for Common) and can type it (`drop fine skin`). An item's worth is `Value` times the quality's multiplier, rounded and at least 1: Poor 0.5, Common 1, Fine 1.5, Excellent 2.5, Masterwork 4, Legendary 8. The table is `Item.QualityMultipliers` and `Item.ValueFor(value, quality)`; nothing else should hold those numbers. Shops pay half of that per item.
@@ -913,7 +923,7 @@ Every room has a light number: its `Light` (default 1, "lit") plus the light of 
 The full reference, with every number and the launch recipes as data, is `docs/CRAFTING.md` (in the game repository). The builder's part in brief:
 
 - **A material** is an item file (inherit `/std/material`: names, value, nothing else) and one line in a table under `/crafting`: `Material("honey", "/domains/hollow/obj/craft/honey", "sweetener")` (id, file, categories). Without the line it is not a material.
-- **A creature with a skin or blood** declares `public string Skin { get; set; } = "wolf";` and `public string Blood { get; set; } = "wolf";`, and its kind has a line in `/crafting/beasts.cs`: `Beast("wolf", "Wolf", 6, 4, 4)` (kind, name, skin value, blood value, difficulty). Skins and bloods are the generic `/std/skin` and `/std/blood`; no file per creature.
+- **A creature with a skin, blood or meat** declares `public string Skin { get; set; } = "wolf";`, `public string Blood { get; set; } = "wolf";` and `public string Meat { get; set; } = "wolf";`, and its kind has a line in `/crafting/beasts.cs`: `Beast("wolf", "Wolf", 6, 4, 4, meat: 2, pieces: 2, part: "pelt")` (kind, name, skin value, blood value, difficulty; then the value of a piece of meat, how many pieces `butcher` takes from a corpse (0: no meat), and the word the skin is called by, "hide" or "pelt", where "skin" is wrong). Skins, bloods and meat are the generic `/std/skin`, `/std/blood` and `/std/meat`; no file per creature. The skin's material id stays `wolf_skin` whatever it is called, and it still answers to "skin". Meat is the material `wolf_meat`, in the categories `meat` and `wolf`. `butcher` uses the tool and proficiency of the game's `Gather("butcher", ...)` line.
 - **A tool**: inherit `/std/tool`, set `ToolType` ("skinning knife", "bleeding kit", "harvest sickle"); its quality is the item quality.
 - **A station**: inherit `/std/station`, set `StationKind` ("herbalist table", "tanning rack", "workbench", "cooking fire"), place it with `AddSpawn`.
 - **A node's yield**: `Yield("berry bush", "blackberries", 1, 2)` in a table (node kind, material, weight, units).
@@ -1039,7 +1049,7 @@ The old names are thin forwarding aliases kept so that content written before th
 
 ## Corpses, in one paragraph
 
-(Crafting adds: a corpse remembers the creature's kind, level, skin and blood; each can be taken once, by `skin` and `bleed`, under the same 30-minute lock, and a corpse with a part still to take does not crumble when it is empty. See CRAFTING.md.)
+(Crafting adds: a corpse remembers the creature's kind, level, skin, blood and meat; each can be taken once, by `skin`, `bleed` and `butcher`, under the same 30-minute lock, and a corpse with a part still to take does not crumble when it is empty. See CRAFTING.md.)
 
 You do not build corpses; `Monster` and the player's death make them. For a builder it means: loot and gold are in the corpse (`loot`, `get X from corpse`, `look in corpse`), nothing falls to the floor, the players who hurt the creature have half an hour to themselves, a corpse is gone at once when its last item is taken (one that was empty from the start, after two minutes), and a creature's corpse rots after ten minutes whatever it still holds (a skin included; give the creature a public `int CorpseSeconds` to change that, up to an hour), while a player's keeps its hour. Items you want a monster to always drop: `AddLoot(path, 100)`. Items lying on the floor of a room are done with `AddSpawn`.
 

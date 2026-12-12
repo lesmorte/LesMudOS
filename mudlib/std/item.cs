@@ -38,6 +38,15 @@ public class Item : Thing
     protected Dictionary<string, double> StatBonus = new();
 
     /// <summary>
+    /// A perishable item (docs/BUILDING.md, "Perishable items"): the seconds it keeps from the moment it is made; 0 (default) never spoils.
+    /// The time it spoils is written into the item's own property "spoils" (Unix seconds) when it is made, and saved with it, so it
+    /// counts in real time, logged in or not, through a logout, a restart, a shop and a stack.
+    /// </summary>
+    protected int SpoilSeconds;
+    /// <summary>How long a spoiled item lasts before it rots away entirely. Default a day.</summary>
+    protected int SpoiledAfterSeconds = 86400;
+
+    /// <summary>
     /// Armour and weapons by calling (docs/BUILDING.md, "Restricting a piece by calling"): the callings (ids such as "mage") that
     /// may wear or wield this piece. Empty means the weight category alone decides, as before. An advanced class counts as the
     /// calling it grew from.
@@ -127,12 +136,151 @@ public class Item : Thing
     private int quantity = 1;
     private readonly Dictionary<string, string> properties = new();
 
+    // ---- Perishable items ----
+
+    /// <summary>The property that holds the time a perishable item spoils.</summary>
+    public const string SpoilsKey = "spoils";
+    /// <summary>Properties that do not keep two stacks apart: when stacks merge, the earlier value is kept ("a stack spoils when its oldest piece does").</summary>
+    private static readonly string[] MergeEarliest = { SpoilsKey };
+    private readonly long madeAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private int spoilTimer;
+    private bool spoiledSeen;
+    private bool armed;
+
+    public Item()
+    {
+        // After Create() and after any state restored at once (a save record, a split): a perishable item writes its time and sets
+        // its one call-out. Nothing else is done for an item that never spoils.
+        CallOut(ArmSpoil, 0);
+    }
+
+    /// <summary>Does this item spoil at all?</summary>
+    public bool QueryPerishable() => SpoilSeconds > 0;
+
+    public int QuerySpoilSeconds() => SpoilSeconds;
+
+    /// <summary>The time it spoils (Unix seconds), or 0 for an item that never does.</summary>
+    public long QuerySpoilsAt()
+    {
+        if (SpoilSeconds <= 0) return 0;
+        EnsureSpoils();
+        return long.TryParse(properties.GetValueOrDefault(SpoilsKey), out var at) ? at : madeAt + SpoilSeconds;
+    }
+
+    /// <summary>Has it spoiled?</summary>
+    public bool QuerySpoiled() => SpoilSeconds > 0 && Time() >= QuerySpoilsAt();
+
+    /// <summary>"fresh", "a few minutes left", "turning" (under a fifth of its time left), "spoiled"; "" for an item that never spoils.</summary>
+    public string QueryFreshness()
+    {
+        if (SpoilSeconds <= 0) return "";
+        var left = QuerySpoilsAt() - Time();
+        if (left <= 0) return "spoiled";
+        if (left * 5 < SpoilSeconds) return "turning";
+        if (left < 900) return "a few minutes left";
+        return "fresh";
+    }
+
+    /// <summary>The time written when the item was made, if it has none yet (the call-out that does it may not have run).</summary>
+    private void EnsureSpoils()
+    {
+        if (SpoilSeconds <= 0 || properties.ContainsKey(SpoilsKey)) return;
+        properties[SpoilsKey] = (madeAt + SpoilSeconds).ToString();
+    }
+
+    /// <summary>A time may be kept or brought earlier, never pushed later than a fresh one would be: nothing can make a perishable thing keep longer.</summary>
+    private string? ClampSpoils(string value)
+    {
+        if (!long.TryParse(value, out var at)) return null;
+        var latest = Time() + Math.Max(1, SpoilSeconds);
+        return Math.Min(at, latest).ToString();
+    }
+
+    private void ArmSpoil()
+    {
+        if (SpoilSeconds <= 0 || !Self.IsAlive) return;
+        EnsureSpoils();
+        armed = true;
+        Rearm(false);
+    }
+
+    /// <summary>Set the one call-out for the item's next moment: its spoiling, or, once spoiled, its rotting away.</summary>
+    private void Rearm(bool told)
+    {
+        if (SpoilSeconds <= 0 || !armed) return;
+        if (spoilTimer != 0) { RemoveCallOut(spoilTimer); spoilTimer = 0; }
+        var now = Time();
+        var at = QuerySpoilsAt();
+        if (now < at)
+        {
+            spoilTimer = CallOut(() => { spoilTimer = 0; SpoilMoment(true); }, at - now);
+            return;
+        }
+        SpoilMoment(told);
+    }
+
+    /// <summary>The item is (now, or already) spoiled: say so once to whoever holds it if it happened in their hands, then wait to rot away.</summary>
+    private void SpoilMoment(bool tell)
+    {
+        if (!QuerySpoiled()) { Rearm(false); return; }
+        if (!spoiledSeen)
+        {
+            spoiledSeen = true;
+            var fresh = FreshName();
+            try { Spoiled(); }
+            catch (MudRuntimeException) { }
+            if (tell && Environment() is { } holder && holder.Call<bool>("IsCreature"))
+                TellObject(holder, $"Your {fresh} {(quantity > 1 ? "have" : "has")} spoiled.\n");
+        }
+        if (spoilTimer != 0) { RemoveCallOut(spoilTimer); spoilTimer = 0; }
+        var rot = QuerySpoilsAt() + Math.Max(1, SpoiledAfterSeconds) - Time();
+        if (rot <= 0) { RotAway(); return; }
+        spoilTimer = CallOut(() => { spoilTimer = 0; RotAway(); }, rot);
+    }
+
+    private void RotAway()
+    {
+        if (!Self.IsAlive) return;
+        if (Environment() is { } holder && holder.Call<bool>("IsCreature")) TellObject(holder, $"Your {StripArticle(Short() ?? Name, out _)} {(quantity > 1 ? "rot" : "rots")} away to nothing.\n");
+        Destruct();
+    }
+
+    /// <summary>Called once when the item spoils (or is found spoiled when restored). The default does nothing more: the name, the value and the refusals follow from QuerySpoiled.</summary>
+    protected virtual void Spoiled() { }
+
+    /// <summary>The name in the line "Your rabbit meat has spoiled": the short description without its article or count.</summary>
+    private string FreshName()
+    {
+        var single = StripArticle(ShortDesc ?? Name, out _);
+        return quantity > 1 ? QueryPlural() : single;
+    }
+
+    /// <summary>How a spoiled item is named: "a spoiled loaf" by default (the word after the article). A type may say it better.</summary>
+    protected virtual string SpoiledName(string single)
+    {
+        var rest = StripArticle(single, out var article);
+        return (article == "" ? "" : (article.Equals("an", StringComparison.OrdinalIgnoreCase) ? "a" : article) + " ") + "spoiled " + rest;
+    }
+
+    /// <summary>The plural of a spoiled item: "spoiled loaves". A type may say it better.</summary>
+    protected virtual string SpoiledPlural() => "spoiled " + QueryPlural();
+
+    /// <summary>Spoil it now (a test hook for wizards: `spoil`). Trusted code only, as every change of state.</summary>
+    public bool SpoilNow()
+    {
+        if (SpoilSeconds <= 0 || !MayChange()) return false;
+        properties[SpoilsKey] = Time().ToString();
+        armed = true;
+        Rearm(true);
+        return true;
+    }
+
     public override bool CanGet() => true;
 
     public int QueryBaseValue() => Value;
 
-    /// <summary>The value of one of these, quality included.</summary>
-    public int QueryValue() => ValueFor(Value, quality);
+    /// <summary>The value of one of these, quality included. A spoiled thing is worth nothing.</summary>
+    public int QueryValue() => QuerySpoiled() ? 0 : ValueFor(Value, quality);
 
     /// <summary>The value of the whole stack.</summary>
     public long QueryTotalValue() => (long)QueryValue() * quantity;
@@ -192,10 +340,16 @@ public class Item : Thing
     {
         if (!MayChange() || string.IsNullOrEmpty(key) || key.Length > 64) return false;
         if (!PropertyAllowed(key, value ?? "")) return false;
+        if (key == SpoilsKey && SpoilSeconds > 0)
+        {
+            if (string.IsNullOrEmpty(value) || ClampSpoils(value) is not { } kept) return false; // a perishable thing always has its time
+            value = kept;
+        }
         if (string.IsNullOrEmpty(value)) { properties.Remove(key); StateChanged(); return true; }
         if (value.Length > MaxPropertyLength || (!properties.ContainsKey(key) && properties.Count >= MaxProperties)) return false;
         properties[key] = value;
         StateChanged();
+        if (key == SpoilsKey) Rearm(true);
         return true;
     }
 
@@ -217,6 +371,7 @@ public class Item : Thing
     /// </summary>
     public string QueryState()
     {
+        EnsureSpoils();
         var parts = new List<string>();
         if (quality != Common) parts.Add("q=" + quality);
         if (quantity != 1) parts.Add("n=" + quantity);
@@ -241,11 +396,13 @@ public class Item : Thing
             {
                 var name = Decode(key.Substring(2));
                 var text = Decode(value);
+                if (name == SpoilsKey && SpoilSeconds > 0 && ClampSpoils(text) is { } kept) text = kept;
                 if (!PropertyAllowed(name, text)) refused = true;
                 else if (name.Length <= 64 && text.Length <= MaxPropertyLength && (properties.ContainsKey(name) || properties.Count < MaxProperties)) properties[name] = text;
             }
         }
         StateChanged();
+        Rearm(false); // restored after its time: spoiled at once, and nobody told (it happened while it was put away)
         return !refused; // a property this type refuses to this caller (Goblin Blood from a shop) fails the whole restore
     }
 
@@ -286,7 +443,10 @@ public class Item : Thing
         if (!Stackable || other == Self || !other.IsAlive || other.ProgramPath != Self.ProgramPath) return false;
         if (!other.Call<bool>("QueryStackable") || other.Call<int>("QueryQuality") != quality) return false;
         var theirs = other.Call<Dictionary<string, string>>("QueryProperties") ?? new Dictionary<string, string>();
-        return theirs.Count == properties.Count && theirs.All(kv => properties.TryGetValue(kv.Key, out var v) && v == kv.Value);
+        if (SpoilSeconds > 0 && other.Call<bool>("QuerySpoiled") != QuerySpoiled()) return false; // spoiled and fresh never stack
+        var mine = properties.Where(kv => !MergeEarliest.Contains(kv.Key)).ToList();
+        var others = theirs.Where(kv => !MergeEarliest.Contains(kv.Key)).ToList();
+        return others.Count == mine.Count && others.All(kv => properties.TryGetValue(kv.Key, out var v) && v == kv.Value);
     }
 
     private static bool Equipped(ObjectRef? holder, ObjectRef item) => holder != null && holder.Call<bool>("IsEquipped", item);
@@ -322,6 +482,11 @@ public class Item : Thing
         if (Environment(giver) != Environment() || giver.Call<int>("QueryQuantity") != n || !CanStackWith(giver)) return false;
         if (n < 1 || (long)quantity + n > MaxStack) return false;
         quantity += n;
+        if (SpoilSeconds > 0)
+        {
+            var theirs = giver.Call<long>("QuerySpoilsAt");
+            if (theirs > 0 && theirs < QuerySpoilsAt()) { properties[SpoilsKey] = theirs.ToString(); Rearm(false); }
+        }
         return true;
     }
 
@@ -362,6 +527,7 @@ public class Item : Thing
         quality = q;
         quantity = n;
         StateChanged();
+        Rearm(false);
         return true;
     }
 
@@ -393,8 +559,10 @@ public class Item : Thing
     /// <summary>How n of these are described: "a fine wolf skin", "3 fine wolf skins". Common has no prefix.</summary>
     public string DescribeCount(int n)
     {
-        if (n > 1) return $"{n} {(quality == Common ? "" : QualityNames[quality] + " ")}{QueryPlural()}";
+        var spoiled = QuerySpoiled();
+        if (n > 1) return $"{n} {(quality == Common || spoiled ? "" : QualityNames[quality] + " ")}{(spoiled ? SpoiledPlural() : QueryPlural())}";
         var single = ShortDesc ?? Name;
+        if (spoiled) return SpoiledName(single);
         if (quality == Common) return single;
         var rest = StripArticle(single, out var article);
         var word = QualityNames[quality];
@@ -412,6 +580,7 @@ public class Item : Thing
     public override bool Id(string id)
     {
         if (base.Id(id) || IsNoun(id)) return true;
+        if (id.StartsWith("spoiled ") && QuerySpoiled() && IsNoun(id.Substring(8))) return true;
         var space = id.IndexOf(' ');
         if (space <= 0) return false;
         var q = QualityOf(id.Substring(0, space));
@@ -438,8 +607,22 @@ public class Item : Thing
         var note = QualityNote();
         var calling = QueryCallingNote();
         var tags = TagSentence();
-        return base.Long() + (note == "" ? "" : note + "\n") + (tags == "" ? "" : tags + "\n") + (calling == "" ? "" : calling + "\n");
+        var fresh = QueryFreshness() switch
+        {
+            "fresh" => "It is fresh.\n",
+            "a few minutes left" => "It has a few minutes left.\n",
+            "turning" => "It is turning.\n",
+            "spoiled" => "It has spoiled.\n",
+            _ => "",
+        };
+        return base.Long() + fresh + (note == "" ? "" : note + "\n") + (tags == "" ? "" : tags + "\n") + (calling == "" ? "" : calling + "\n");
     }
+
+    /// <summary>
+    /// Why this thing cannot be eaten, drunk or applied with that verb, in a sentence, or "" to let the command decide (raw meat: "You would
+    /// rather cook it first."). A spoiled thing is refused by every one of them.
+    /// </summary>
+    public virtual string QueryUseRefusal(string verb) => QuerySpoiled() ? $"{Cap(Short() ?? Name)} has spoiled. You would not {verb} it now." : "";
 
     /// <summary>Skills this item grants while it is equipped (ids in /skills). None by default; a builder overrides it.</summary>
     public virtual List<string> QueryGrantedSkills() => new();
@@ -470,6 +653,7 @@ public class Item : Thing
 
     public override string Stat() => base.Stat() + $"  Value {Value} gold, quest item {QuestItem}\n" +
         $"  Quality {QualityNames[quality]}, quantity {quantity}, stackable {Stackable}, unit value {QueryValue()}" +
+        (SpoilSeconds > 0 ? $", spoils in {QuerySpoilsAt() - Time()}s ({QueryFreshness()})" : "") +
         (properties.Count > 0 ? ", properties " + string.Join(", ", properties.Select(kv => kv.Key + "=" + kv.Value)) : "") + "\n" +
         (AttributeBonus.Count + StatBonus.Count > 0 ? "  Bonuses " + string.Join(", ", AttributeBonus.Select(kv => kv.Key + " " + (kv.Value >= 0 ? "+" : "") + kv.Value).Concat(StatBonus.Select(kv => $"{kv.Key} {Num(kv.Value)}"))) + "\n" : "");
 }

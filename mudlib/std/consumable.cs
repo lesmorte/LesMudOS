@@ -21,6 +21,7 @@ public class Consumable : Item
     public void Consume(ObjectRef user)
     {
         if (Environment() != user) return;
+        if (QueryUseRefusal(UseVerb) is { Length: > 0 } refusal) { TellObject(user, refusal + "\n"); return; } // spoiled since the action was queued
         var healed = HealAmount > 0 ? user.Call<int>("Heal", HealAmount) : 0;
         TellObject(user, (UseMessage ?? $"You {UseVerb} {DescribeCount(1)}.") + (healed > 0 ? $" You recover {healed} Vitality." + (user.Call<string>("HealNote", healed) ?? "") : "") + "\n");
         OnUse(user);

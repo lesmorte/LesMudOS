@@ -10,7 +10,7 @@
 /// asking. The ordinary "get" command only sees items lying directly in the room.
 ///
 /// A corpse crumbles to dust at once when its last item or coin is taken, unless a skin or fresh blood can still be taken from
-/// it (then it crumbles when that is taken). A corpse that was empty from the start and has nothing to take vanishes after
+/// it, or meat (then it crumbles when that is taken). A corpse that was empty from the start and has nothing to take vanishes after
 /// two minutes. A
 /// creature's corpse rots away LifetimeSeconds (600) after the death, whatever is still in or on it (loot, a skin), and its
 /// contents with it; a creature file may set its own with a public int CorpseSeconds. A player's corpse keeps an hour and then
@@ -43,8 +43,10 @@ public class Corpse : Thing
     private int creatureLevel;
     private string skinKind = "";
     private string bloodKind = "";
+    private string meatKind = "";
     private bool skinTaken;
     private bool bloodTaken;
+    private bool meatTaken;
     private long diedAtMs;
     private static readonly string[] TrustedTrees = { "/std/", "/secure/", "/domains/", "/classes/", "/skills/", "/events/" };
 
@@ -129,6 +131,7 @@ public class Corpse : Thing
         noSummons = deceased.Call<bool>("QueryNoSummons");
         skinKind = Clean(deceased.Call<string>("get_Skin"));
         bloodKind = Clean(deceased.Call<string>("get_Blood"));
+        meatKind = Clean(deceased.Call<string>("get_Meat"));
         spawnRoom = deceased.Call<ObjectRef>("QuerySpawnRoom");
         spawnKey = deceased.Call<string>("QuerySpawnKey") ?? "";
     }
@@ -156,32 +159,38 @@ public class Corpse : Thing
     /// <summary>Milliseconds since the death.</summary>
     public long QueryAgeMs() => TimeMs() - diedAtMs;
 
-    /// <summary>The kind of part this corpse yields for "skin" or "bleed" ("wolf"), or "" for none.</summary>
-    public string QueryYieldKind(string verb) => verb == "skin" ? skinKind : verb == "bleed" ? bloodKind : "";
+    /// <summary>The kind of part this corpse yields for "skin", "bleed" or "butcher" ("wolf"), or "" for none.</summary>
+    public string QueryYieldKind(string verb) => verb switch { "skin" => skinKind, "bleed" => bloodKind, "butcher" => meatKind, _ => "" };
 
-    /// <summary>Has the part for "skin" or "bleed" not been taken yet (the corpse declares one and nobody has tried)?</summary>
-    public bool QueryYieldAvailable(string verb) => verb == "skin" ? skinKind != "" && !skinTaken : verb == "bleed" && bloodKind != "" && !bloodTaken;
+    /// <summary>Has the part for "skin", "bleed" or "butcher" not been taken yet (the corpse declares one and nobody has tried)?</summary>
+    public bool QueryYieldAvailable(string verb) => verb switch
+    {
+        "skin" => skinKind != "" && !skinTaken,
+        "bleed" => bloodKind != "" && !bloodTaken,
+        "butcher" => meatKind != "" && !meatTaken,
+        _ => false,
+    };
 
     /// <summary>May this character skin or bleed the corpse now? The loot lock: during it, only the killer and the deceased.</summary>
     public bool MayHarvest(ObjectRef who) => !LockedFor(who);
 
     /// <summary>
-    /// Use the one chance for "skin" or "bleed". Only the crafting daemon may call it; it then rolls for the part. True if the
+    /// Use the one chance for "skin", "bleed" or "butcher". Only the crafting daemon may call it; it then rolls for the part. True if the
     /// part was there to take.
     /// </summary>
     public bool TakeYield(string verb)
     {
         var caller = PreviousObject();
         if (caller == null || caller.IsClone || caller.ProgramPath != "/secure/crafting" || !QueryYieldAvailable(verb)) return false;
-        if (verb == "skin") skinTaken = true; else bloodTaken = true;
+        if (verb == "skin") skinTaken = true; else if (verb == "butcher") meatTaken = true; else bloodTaken = true;
         // The last thing to take from an already empty corpse: it crumbles at once. A moment's delay, not a call from inside the
         // crafting daemon's own action, which still has this corpse in hand.
         if (Contents().Count == 0 && !HasYields()) CallOut(() => { if (Contents().Count == 0 && !HasYields()) RotAway(); }, 1);
         return true;
     }
 
-    /// <summary>A part still to take: a skin, or blood while it is fresh. A corpse with one does not crumble like an empty one.</summary>
-    private bool HasYields() => (skinKind != "" && !skinTaken) || (bloodKind != "" && !bloodTaken && QueryAgeMs() < BleedFreshMs());
+    /// <summary>A part still to take: a skin, meat, or blood while it is fresh. A corpse with one does not crumble like an empty one.</summary>
+    private bool HasYields() => (skinKind != "" && !skinTaken) || (meatKind != "" && !meatTaken) || (bloodKind != "" && !bloodTaken && QueryAgeMs() < BleedFreshMs());
 
     private long BleedFreshMs()
     {
@@ -262,6 +271,7 @@ public class Corpse : Thing
         text.Append(shorts.Count == 0 ? "It is empty.\n" : "It holds: " + string.Join(", ", shorts) + ".\n");
         if (LockedFor(ThisPlayer())) text.Append("It was felled moments ago; only those involved may touch it.\n");
         if (QueryYieldAvailable("skin")) text.Append("Its hide could still be taken ({cmd}skin{/}).\n");
+        if (QueryYieldAvailable("butcher")) text.Append("Its meat could still be taken ({cmd}butcher{/}).\n");
         if (QueryYieldAvailable("bleed") && QueryAgeMs() < BleedFreshMs()) text.Append("It is fresh enough to {cmd}bleed{/}.\n");
         return text.ToString();
     }
@@ -419,5 +429,5 @@ public class Corpse : Thing
     }
 
     public override string Stat() => base.Stat() + $"  Corpse of {label}: killer '{killerName}', deceased '{deceasedName}', lock {Math.Max(0, lockSeconds - (Time() - diedAt))}s left, holds {Contents().Count}, lifetime {(playerCorpse ? PlayerSeconds : lifetimeSeconds)}s\n" +
-        $"  Creature '{creatureKind}' level {creatureLevel}, skin '{skinKind}'{(skinTaken ? " (taken)" : "")}, blood '{bloodKind}'{(bloodTaken ? " (taken)" : "")}, age {QueryAgeMs() / 1000}s\n";
+        $"  Creature '{creatureKind}' level {creatureLevel}, skin '{skinKind}'{(skinTaken ? " (taken)" : "")}, blood '{bloodKind}'{(bloodTaken ? " (taken)" : "")}, meat '{meatKind}'{(meatTaken ? " (taken)" : "")}, age {QueryAgeMs() / 1000}s\n";
 }

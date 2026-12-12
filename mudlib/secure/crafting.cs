@@ -37,7 +37,7 @@ public class CraftingDaemon : Thing
     private sealed class Prof { public string Id = "", Name = "", Kind = "", Description = ""; public int Order; }
     private sealed class StationDef { public string Kind = "", Name = "", Proficiency = ""; }
     private sealed class GatherDef { public string Verb = "", Proficiency = "", Tool = ""; }
-    private sealed class BeastDef { public string Kind = "", Name = ""; public int Skin, Blood, Difficulty; public bool Scarce; }
+    private sealed class BeastDef { public string Kind = "", Name = "", Part = "skin"; public int Skin, Blood, Difficulty, Meat, Pieces; public bool Scarce; }
     private sealed class Mat { public string Id = "", Path = "", Kind = "", Record = "", Source = ""; public List<string> Categories = new(); public bool Scarce; }
     private sealed class YieldDef { public string Material = ""; public int Weight = 1, Count = 1; }
     private sealed class NodeDef { public string Kind = "", Proficiency = "", Tool = ""; public List<YieldDef> Yields = new(); }
@@ -320,10 +320,14 @@ public class CraftingDaemon : Thing
             {
                 var kind = (e.GetValueOrDefault("kind") ?? "").ToLowerInvariant();
                 if (!ValidId(kind) || beasts.ContainsKey(kind)) { Problem($"{source}: beast '{kind}' is not valid or is defined twice"); return; }
-                var b = new BeastDef { Kind = kind, Name = e.GetValueOrDefault("name") ?? kind, Skin = Int(e, "skin"), Blood = Int(e, "blood"), Difficulty = Int(e, "difficulty"), Scarce = e.GetValueOrDefault("scarce") == "1" };
+                var part = (e.GetValueOrDefault("part") ?? "").Trim().ToLowerInvariant();
+                if (part != "" && !ValidId(part)) { Problem($"{source}: beast '{kind}': part '{part}' is not one plain word"); part = ""; }
+                var b = new BeastDef { Kind = kind, Name = e.GetValueOrDefault("name") ?? kind, Skin = Int(e, "skin"), Blood = Int(e, "blood"), Difficulty = Int(e, "difficulty"), Scarce = e.GetValueOrDefault("scarce") == "1",
+                                       Meat = Math.Max(0, Int(e, "meat")), Pieces = Math.Clamp(Int(e, "pieces"), 0, 10), Part = part == "" ? "skin" : part };
                 beasts[kind] = b;
                 AddMaterial(source, kind + "_skin", "/std/skin?p.kind=" + kind, new List<string> { "skin", kind }, false);
                 AddMaterial(source, kind + "_blood", "/std/blood?p.kind=" + kind, new List<string> { "blood", kind }, b.Scarce);
+                if (b.Pieces > 0) AddMaterial(source, kind + "_meat", "/std/meat?p.kind=" + kind, new List<string> { "meat", kind }, false);
                 return;
             }
             case "material":
@@ -846,11 +850,11 @@ public class CraftingDaemon : Thing
         return kind == "" ? null : matByIdentity.GetValueOrDefault(path + "#" + kind);
     }
 
-    /// <summary>A beast's line of the table: display name, skin value, blood value, difficulty, scarce (1 or 0); null if unknown.</summary>
+    /// <summary>A beast's line of the table: display name, skin value, blood value, difficulty, scarce (1 or 0), meat value, pieces, the skin's word ("skin", "hide", "pelt"); null if unknown.</summary>
     public List<string>? QueryBeast(string kind)
     {
         EnsureLoaded();
-        return beasts.TryGetValue(kind ?? "", out var b) ? new List<string> { b.Name, b.Skin.ToString(), b.Blood.ToString(), b.Difficulty.ToString(), b.Scarce ? "1" : "0" } : null;
+        return beasts.TryGetValue(kind ?? "", out var b) ? new List<string> { b.Name, b.Skin.ToString(), b.Blood.ToString(), b.Difficulty.ToString(), b.Scarce ? "1" : "0", b.Meat.ToString(), b.Pieces.ToString(), b.Part } : null;
     }
 
     /// <summary>Is this beast's blood scarce (it can only come from bleeding)? Unknown kinds are not.</summary>
@@ -1073,7 +1077,7 @@ public class CraftingDaemon : Thing
         args = (args ?? "").Trim();
         if (verb == "mine") verb = "harvest"; // `mine` is `harvest` for a character who prefers the word: a node is gathered with the tool its kind names
         // Darkness (docs/specs/light.md, section 5): no gathering and no crafting where you cannot see what you are doing.
-        if (verb is "skin" or "bleed" or "harvest" or "craft" or "combine" && Environment(who) is { } here && LoadObject("/secure/light").Call<int>("QueryLevel", here) < 0)
+        if (verb is "skin" or "bleed" or "butcher" or "harvest" or "craft" or "combine" && Environment(who) is { } here && LoadObject("/secure/light").Call<int>("QueryLevel", here) < 0)
             return Say1("It is too dark to see what you are doing.");
         switch (verb)
         {
@@ -1081,7 +1085,8 @@ public class CraftingDaemon : Thing
             case "recipes": return Say1(RecipesText(who, args));
             case "recipe": return Say1(RecipeText(who, args));
             case "skin":
-            case "bleed": return BeginCorpse(who, verb, args);
+            case "bleed":
+            case "butcher": return BeginCorpse(who, verb, args);
             case "harvest": return BeginHarvest(who, args);
             case "craft": return BeginCraft(who, args);
             case "combine": return BeginCombine(who, args);
@@ -1115,7 +1120,8 @@ public class CraftingDaemon : Thing
         switch (job.Verb)
         {
             case "skin":
-            case "bleed": jobs.Remove(who.Name); FinishCorpse(who, job); break;
+            case "bleed":
+            case "butcher": jobs.Remove(who.Name); FinishCorpse(who, job); break;
             case "harvest": jobs.Remove(who.Name); FinishHarvest(who, job); break;
             case "craft":
             case "combine": FinishCraft(who, job); break;
@@ -1183,10 +1189,10 @@ public class CraftingDaemon : Thing
     {
         var label = corpse.Call<string>("Short") ?? "the corpse";
         var kind = corpse.Call<string>("QueryYieldKind", verb) ?? "";
-        if (kind == "" || !beasts.ContainsKey(kind))
-            return verb == "skin" ? $"There is no hide worth taking on {label}." : $"There is no blood worth drawing from {label}.";
+        if (kind == "" || !beasts.ContainsKey(kind) || (verb == "butcher" && beasts[kind].Pieces <= 0))
+            return verb switch { "skin" => $"There is no hide worth taking on {label}.", "butcher" => $"There is no meat worth taking on {label}.", _ => $"There is no blood worth drawing from {label}." };
         if (!corpse.Call<bool>("QueryYieldAvailable", verb))
-            return verb == "skin" ? $"{Cap(label)} has already been skinned." : $"{Cap(label)} has already been bled.";
+            return verb switch { "skin" => $"{Cap(label)} has already been skinned.", "butcher" => $"{Cap(label)} has already been butchered.", _ => $"{Cap(label)} has already been bled." };
         if (verb == "bleed" && corpse.Call<long>("QueryAgeMs") > (long)(Num1("bleed.fresh_seconds", 300) * 1000))
             return $"The blood of {label} has already gone cold. Bleeding needs a fresh kill, within {(int)Num1("bleed.fresh_seconds", 300) / 60} minutes of its death.";
         if (!corpse.Call<bool>("MayHarvest", who)) return $"{Cap(label)} is not yours to {verb} yet.";
@@ -1208,10 +1214,15 @@ public class CraftingDaemon : Thing
         if (refusal != null) return Say1(refusal);
         if (!gathers.TryGetValue(verb, out var g)) return Say1("Nobody knows how to do that yet.");
         var tool = BestTool(who, g.Tool);
-        if (tool == null) return Say1(NoTool(g.Tool, verb == "skin" ? "skin a corpse" : "bleed a corpse"));
+        if (tool == null) return Say1(NoTool(g.Tool, verb + " a corpse"));
         jobs[who.Name] = new Job { Verb = verb, Target = corpse };
         var label = corpse.Call<string>("Short") ?? "the corpse";
-        return Act("", verb == "skin" ? "Skin" : "Bleed", verb == "skin" ? $"kneels beside {label} and begins to skin it" : $"kneels beside {label} and opens a vein", "gather", verb == "skin" ? "skin the corpse" : "bleed the corpse");
+        return verb switch
+        {
+            "skin" => Act("", "Skin", $"kneels beside {label} and begins to skin it", "gather", "skin the corpse"),
+            "butcher" => Act("", "Butcher", $"kneels beside {label} and begins to butcher it", "gather", "butcher the corpse"),
+            _ => Act("", "Bleed", $"kneels beside {label} and opens a vein", "gather", "bleed the corpse"),
+        };
     }
 
     private void FinishCorpse(ObjectRef who, Job job)
@@ -1227,14 +1238,24 @@ public class CraftingDaemon : Thing
         var kind = corpse.Call<string>("QueryYieldKind", job.Verb) ?? "";
         var beast = beasts[kind];
         var work = beast.Difficulty * Num1("difficulty.beast_scale", 5) + corpse.Call<int>("QueryCreatureLevel") * Num1("difficulty.level_weight", 1);
-        var mat = mats[kind + "_" + job.Verb.Replace("bleed", "blood")];
+        var part = job.Verb switch { "bleed" => "blood", "butcher" => "meat", _ => "skin" };
+        if (!mats.TryGetValue(kind + "_" + part, out var mat)) { TellObject(who, $"{Cap(corpse.Call<string>("Short") ?? "the corpse")} has nothing more to give.\n"); return; }
         var label = corpse.Call<string>("Short") ?? "the corpse";
-        // The one chance is used whether it works or not: a botched cut ruins the hide, spilt blood cannot be gathered again.
+        // The one chance is used whether it works or not: a botched cut ruins the hide (or the meat), spilt blood cannot be gathered again.
         if (corpse.Call<bool>("TakeYield", job.Verb) != true) { TellObject(who, $"{Cap(label)} has nothing more to give.\n"); return; }
-        Gathered(who, g.Proficiency, tool, work, mat, 1,
-            job.Verb == "skin" ? $"Your knife slips and the hide of {label} is ruined." : $"The blood of {label} spills before you can catch it.",
-            job.Verb == "skin" ? $"You skin {label}" : $"You bleed {label}",
-            job.Verb == "skin" ? $"{who.Call<string>("QueryName")} skins {label}." : $"{who.Call<string>("QueryName")} draws blood from {label}.");
+        var name = who.Call<string>("QueryName");
+        switch (job.Verb)
+        {
+            case "skin":
+                Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {beast.Part} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.");
+                break;
+            case "butcher":
+                Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.");
+                break;
+            default:
+                Gathered(who, g.Proficiency, tool, work, mat, 1, $"The blood of {label} spills before you can catch it.", $"You bleed {label}", $"{name} draws blood from {label}.");
+                break;
+        }
     }
 
     // ---- Nodes ----
@@ -1347,9 +1368,25 @@ public class CraftingDaemon : Thing
             if (!ob.IsAlive || who.Call<bool>("IsEquipped", ob)) continue;
             var mat = MatOf(ob);
             if (mat == null) continue;
+            if (ob.Call<bool>("QuerySpoiled")) continue; // a spoiled thing will not do for any recipe (SpoiledNote says so)
             result.Add(new Unit { Ob = ob, Mat = mat, Quality = ob.Call<int>("QueryQuality"), Left = QuantityOf(ob) });
         }
         return result;
+    }
+
+    /// <summary>" Your boar meat has spoiled; it will not do." for each spoiled thing the character carries that would have fitted the recipe, or "".</summary>
+    private string SpoiledNote(ObjectRef who, Recipe r)
+    {
+        var notes = new List<string>();
+        foreach (var ob in AllInventory(who))
+        {
+            if (!ob.IsAlive || !ob.Call<bool>("QuerySpoiled")) continue;
+            var mat = MatOf(ob);
+            if (mat == null || !r.Slots.Any(sl => Fits(sl, mat))) continue;
+            notes.Add($"Your {StripCount(ob.Call<string>("Short") ?? mat.Id, QuantityOf(ob))} {(QuantityOf(ob) > 1 ? "have" : "has")} spoiled; {(QuantityOf(ob) > 1 ? "they" : "it")} will not do.");
+            if (notes.Count >= 3) break;
+        }
+        return notes.Count == 0 ? "" : " " + string.Join(" ", notes);
     }
 
     private static bool Fits(Slot s, Mat m) => s.IsCategory ? m.Categories.Contains(s.Name) : m.Id == s.Name;
@@ -1442,7 +1479,7 @@ public class CraftingDaemon : Thing
     private string? CraftRefusal(ObjectRef who, Recipe r, List<ObjectRef> prefer, bool best)
     {
         if (!StationHere(who, r.Station)) return $"{r.Name} must be made at {StationArticle(r.Station)}, and there is none here.";
-        if (Plan(r, UnitsOf(who), prefer, best, out var missing) == null) return $"To make {r.Name} you still need {missing}.";
+        if (Plan(r, UnitsOf(who), prefer, best, out var missing) == null) return $"To make {r.Name} you still need {missing}." + SpoiledNote(who, r);
         return null;
     }
 
@@ -1465,6 +1502,7 @@ public class CraftingDaemon : Thing
             if (ob == null) return Say1($"You have no '{Esc(part)}'.");
             var mat = MatOf(ob);
             if (mat == null) return Say1($"{Cap(ob.Call<string>("Short") ?? "That")} is not something you can craft with.");
+            if (ob.Call<bool>("QuerySpoiled")) return Say1($"{Cap(ob.Call<string>("Short") ?? "That")} has spoiled; it will not do.");
             if (offered.Contains(mat.Id)) return Say1("You named the same thing twice.");
             offered.Add(mat.Id);
             prefer.Add(ob);
@@ -1536,7 +1574,7 @@ public class CraftingDaemon : Thing
     private bool CraftOne(ObjectRef who, Recipe r, Job job)
     {
         var plan = Plan(r, UnitsOf(who), job.Prefer, job.Best, out var missing);
-        if (plan == null) { TellObject(who, $"To make {r.Name} you still need {missing}.\n"); return false; }
+        if (plan == null) { TellObject(who, $"To make {r.Name} you still need {missing}.{SpoiledNote(who, r)}\n"); return false; }
         var units = plan.Sum(p => p.N);
         var average = plan.Sum(p => (double)p.U.Quality * p.N) / units;
         var prof = Tenths(who, r.Proficiency) / 10.0;
@@ -1664,7 +1702,7 @@ public class CraftingDaemon : Thing
             case "crafting":
             case "gathering":
                 return "Crafting and gathering\n" +
-                       "  Gather materials with {cmd}skin{/} and {cmd}bleed{/} (corpses) and {cmd}harvest{/} (bushes, patches, flowers). Each needs its tool,\n" +
+                       "  Gather materials with {cmd}skin{/}, {cmd}bleed{/} and {cmd}butcher{/} (corpses) and {cmd}harvest{/} (bushes, patches, flowers). Each needs its tool,\n" +
                        "  carried, not wielded: a skinning knife, a bleeding kit, a harvest sickle. Better tools and more skill give better materials.\n" +
                        "  A corpse can be skinned once and bled once; blood must be drawn within five minutes of the death. For half an hour only the\n" +
                        "  one who made the kill may touch it.\n" +
@@ -1673,9 +1711,10 @@ public class CraftingDaemon : Thing
                        "  raised or lowered by your skill against the recipe's difficulty. Crafting never fails and never wastes materials.\n" +
                        "  Learn recipes from trainers and books: where a trainer stands, {cmd}lessons{/} lists what they teach and {cmd}learn{/} NAME\n" +
                        "  pays for it. Or find them yourself: {cmd}combine{/} THING {cmd}and{/} THING [{cmd}and{/} THING] at a station.\n" +
-                       "  See also: help skin, bleed, harvest, craft, combine, recipes, recipe, proficiencies.\n";
+                       "  See also: help skin, bleed, butcher, harvest, craft, combine, recipes, recipe, proficiencies.\n";
             case "skin": return "skin [CORPSE]: take the skin of a dead beast. Needs a skinning knife. Once per corpse; a botched cut ruins the hide.\n";
             case "bleed": return "bleed [CORPSE]: draw the blood of a fresh kill into a vial. Needs a bleeding kit. Once per corpse, within five minutes of its death.\n";
+            case "butcher": return $"butcher [CORPSE]: cut the meat from a dead beast. Needs {WithArticle(gathers.TryGetValue("butcher", out var bg) && bg.Tool != "" ? bg.Tool : "butchering tool")}. Once per corpse; a botched cut ruins the meat. Raw meat spoils: cook it before it turns.\n";
             case "harvest": return "harvest [THING]: gather from a berry bush, an herb patch, wildflowers or thistle. Needs a harvest sickle. A plant picked clean grows back in time; a fumble costs time, not the plant.\n";
             case "craft": return "craft NAME [COUNT] [best] [using THING [and THING]]: make a recipe you know, COUNT times in a row (stop cancels the rest).\n  You use the lowest quality you carry, so good materials are not spent by accident; best uses the highest, using names the stacks to take first.\n";
             case "combine": return "combine THING and THING [and THING]: experiment. If the mix is a recipe (at the right station, for one that needs it), you learn it and make it once.\n  If not, nothing is used up.\n";

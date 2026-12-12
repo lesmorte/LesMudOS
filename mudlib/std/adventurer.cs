@@ -2263,6 +2263,8 @@ public abstract class Adventurer : QuestJournal
         var verb = QueryVerb();
         var item = args == "" ? null : Present(args);
         if (item == null) { NotifyFail($"{Cap(verb)} what?"); return false; }
+        var refusal = item.Call<string>("QueryUseRefusal", verb) ?? "";
+        if (refusal != "") { Write(refusal + "\n"); return true; }
         var kind = item.Call<string>("QueryUseVerb");
         if (kind == null || (kind != "eat" && kind != "drink") || (kind == "eat") != (verb == "eat")) { Write($"You can't {verb} that.\n"); return true; }
         UseAsAction(item); // an action with its own Recovery: now if ready, else queued for the next Ready Time
@@ -2611,7 +2613,7 @@ public abstract class Adventurer : QuestJournal
     // action's "skill" is the daemon, so the clock calls the daemon's Resolve). Only the daemon may change what is kept here.
 
     private const string CraftDaemon = "/secure/crafting";
-    private static readonly string[] CraftVerbs = { "skin", "bleed", "harvest", "mine", "craft", "combine", "recipes", "recipe", "proficiencies" };
+    private static readonly string[] CraftVerbs = { "skin", "bleed", "butcher", "harvest", "mine", "craft", "combine", "recipes", "recipe", "proficiencies" };
 
     /// <summary>Proficiency id to its value in tenths of a point (0 to 1000). Ids are those of the crafting data.</summary>
     [Saved] private Dictionary<string, int> craftProficiencies = new();
@@ -2720,6 +2722,8 @@ public abstract class Adventurer : QuestJournal
     {
         var item = args == "" ? null : Present(args);
         if (item == null) { NotifyFail("Apply what?"); return false; }
+        var refusal = item.Call<string>("QueryUseRefusal", "apply") ?? "";
+        if (refusal != "") { Write(refusal + "\n"); return true; }
         if (item.Call<string>("QueryUseVerb") != "apply") { Write("You can't apply that.\n"); return true; }
         UseAsAction(item);
         return true;

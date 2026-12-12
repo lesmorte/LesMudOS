@@ -12,6 +12,7 @@
 ///   Gather("skin", "skinning", "skinning knife")    which proficiency and tool a gathering command uses
 ///   Beast("wolf", "Wolf", 6, 4, 4)                  a creature kind: display name, skin value, blood value, difficulty
 ///   Beast("goblin", "Goblin", 0, 8, 4, scarceBlood: true)   its blood cannot be made by anything but bleeding
+///   Beast("deer", "Deer", 6, 3, 3, meat: 2, pieces: 2, part: "hide")   meat worth 2, two pieces a corpse (butcher); its skin is called a hide
 ///   Material("honey", "/domains/hollow/obj/craft/honey", "sweetener")   a material id, its file and its categories
 ///   NodeKind("copper seam", "mining", "mining pick")  which proficiency and tool a node kind is gathered with (default: harvest's)
 ///   Yield("berry bush", "blackberries", 50, 2)      what a node of a kind gives: a material, its weight among the kind's yields, units
@@ -49,8 +50,12 @@ public abstract class CraftData : MudObject
 
     protected void Gather(string verb, string proficiency, string tool) => Add("gather", "verb", verb, "proficiency", proficiency, "tool", tool);
 
-    protected void Beast(string kind, string name, int skinValue, int bloodValue, int difficulty, bool scarceBlood = false) =>
-        Add("beast", "kind", kind, "name", name, "skin", skinValue.ToString(), "blood", bloodValue.ToString(), "difficulty", difficulty.ToString(), "scarce", scarceBlood ? "1" : "0");
+    /// <param name="meat">the value of a piece of its meat (Common); 0 with pieces 0: no meat</param>
+    /// <param name="pieces">how many pieces of meat a corpse gives to `butcher`; 0: none</param>
+    /// <param name="part">the word its skin is called by ("hide", "pelt"); "" is "skin". The material id stays "{kind}_skin".</param>
+    protected void Beast(string kind, string name, int skinValue, int bloodValue, int difficulty, bool scarceBlood = false, int meat = 0, int pieces = 0, string part = "") =>
+        Add("beast", "kind", kind, "name", name, "skin", skinValue.ToString(), "blood", bloodValue.ToString(), "difficulty", difficulty.ToString(), "scarce", scarceBlood ? "1" : "0",
+            "meat", meat.ToString(), "pieces", pieces.ToString(), "part", part);
 
     protected void Material(string id, string path, string categories = "") => Add("material", "id", id, "path", path, "categories", categories);
 
