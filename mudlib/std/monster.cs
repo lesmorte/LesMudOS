@@ -75,6 +75,9 @@ public class Monster : Npc
     public bool QueryBoss() => HasTag("boss");
     public int QueryXpValue() => XpValue;
     public bool QueryNoSummons() => NoSummons;
+
+    /// <summary>A creature of a generator that replaces faster than a room's reset carries no summons (the register says so, docs/BUILDING.md).</summary>
+    protected override void NoSummonsFromRegister() => NoSummons = true;
     public bool QueryAlert() => HasTag("alert");
     public bool QueryAggressive() => Aggressive;
 
@@ -109,6 +112,13 @@ public class Monster : Npc
     public ObjectRef? QuerySpawnRoom() => spawnRoom;
 
     public string QuerySpawnKey() => spawnKey;
+
+    /// <summary>The population register counts the death (and the corpse that holds the creature's place). Best effort: never stops a death.</summary>
+    private void ReportToPopulation(ObjectRef? killer, ObjectRef? corpse)
+    {
+        try { LoadObject("/secure/population").Call("Died", killer, corpse is { IsAlive: true } ? corpse : null); }
+        catch (MudRuntimeException) { }
+    }
 
     /// <summary>Called by a creature that has just started a fight in the room.</summary>
     public void JoinFight(ObjectRef attacker, ObjectRef victim)
@@ -230,7 +240,9 @@ public class Monster : Npc
             {
                 // No corpse is better than an immortal monster.
             }
+            ReportToPopulation(killer, corpse);
         }
+        else ReportToPopulation(killer, null);
         Destruct();
     }
 }

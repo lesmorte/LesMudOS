@@ -21,7 +21,7 @@ public class Master : MudObject, IMaster
     public override void Create() => SetHeartBeat(true); // the workshop invariant, below
 
     // The engine's daemons, then the world's own list (docs/GAMES.md, "The world configuration").
-    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/crafting", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
+    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/crafting", "/secure/population", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
         .Concat(LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<List<string>>("QueryPreload") ?? new List<string>());
 
     // Save files: player bodies own /players/*, the wizard registry owns its own file. Restricted code owns none, and a character in

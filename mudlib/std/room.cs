@@ -14,6 +14,9 @@ public abstract class Room : MudObject
 
     /// <summary>No combat can start or continue here, and players heal faster.</summary>
     protected bool Safe;
+    /// <summary>No creature wanders into this room, whatever its range says (patrols, players and things that flee are not touched).</summary>
+    protected bool NoWander;
+    private readonly HashSet<string> noWanderExits = new();
     /// <summary>A player who quits here enters the game here next time.</summary>
     protected bool LogoutRoom;
     /// <summary>Seconds between resets. Set it before the first AddSpawn.</summary>
@@ -360,6 +363,27 @@ public abstract class Room : MudObject
 
     public bool QuerySafe() => Safe;
 
+    public bool QueryNoWander() => NoWander;
+
+    /// <summary>No wandering creature leaves by this exit. Call it in Create().</summary>
+    protected void NoWanderExit(string direction)
+    {
+        if (!string.IsNullOrWhiteSpace(direction)) noWanderExits.Add(direction.Trim().ToLowerInvariant());
+    }
+
+    public bool QueryNoWanderExit(string direction) => noWanderExits.Contains((direction ?? "").ToLowerInvariant());
+
+    /// <summary>The area object this room belongs to (its directory's area.cs), or null. For the population register.</summary>
+    public ObjectRef? QueryAreaObject() => FindArea();
+
+    /// <summary>How many a spawn ("s0") keeps, or 1 for an encounter ("e0"); 0 if there is none.</summary>
+    public int QuerySpawnTotal(string key)
+    {
+        if (key == null || key.Length < 2 || !int.TryParse(key.Substring(1), out var i)) return 0;
+        if (key[0] == 's') return i >= 0 && i < spawns.Count ? spawns[i].Count : 0;
+        return key[0] == 'e' && i >= 0 && i < encounters.Count ? 1 : 0;
+    }
+
     public bool IsRoom() => true;
 
     /// <summary>This room's own light before any lit source is added (the Light field).</summary>
@@ -628,6 +652,9 @@ public abstract class Room : MudObject
         ArmReset();
         var who = ThisPlayer();
         if (who == null || !Interactive(who)) return;
+        // A player has walked in: the population register wakes the ranges this room is in (one table lookup for a room in none).
+        try { LoadObject("/secure/population").Call("PlayerIn"); }
+        catch (MudRuntimeException) { }
         var bound = new HashSet<string>();
         foreach (var gate in gates.Values) foreach (var verb in gate.Verbs) if (bound.Add(verb)) AddAction(verb, GateVerb);
         foreach (var direction in Exits.Keys.Concat(locks.Keys).Concat(hidden.Keys).Distinct().ToList())
@@ -1215,6 +1242,7 @@ public abstract class Room : MudObject
                 var thing = CloneObject(spawn.Paths[spawn.Paths.Length == 1 ? 0 : Random(spawn.Paths.Length)]);
                 MoveObject(thing, Self);
                 if (thing.Call<bool>("IsMonster")) thing.Call("SetSpawnSlot", Self, key);
+                if (thing.Call<bool>("IsMonster")) Counted(thing, key);
                 spawn.Handles.Add(thing);
             }
             catch (MudRuntimeException) when (!strict)
@@ -1222,6 +1250,13 @@ public abstract class Room : MudObject
                 return; // a later reset tries again
             }
         }
+    }
+
+    /// <summary>The population register counts every creature a room makes (docs/GAME_SYSTEMS.md, "Population"). Best effort.</summary>
+    private void Counted(ObjectRef creature, string key)
+    {
+        try { LoadObject("/secure/population").Call("Spawned", creature, key); }
+        catch (MudRuntimeException) { }
     }
 
     /// <summary>How many corpses of creatures from this spawn or encounter of this room lie in it (a player's corpse, a corpse from elsewhere or one carried out does not count).</summary>
@@ -1241,6 +1276,7 @@ public abstract class Room : MudObject
                 var creature = CloneObject(encounter.Path);
                 MoveObject(creature, Self);
                 if (creature.Call<bool>("IsMonster")) creature.Call("SetSpawnSlot", Self, "e" + encounters.IndexOf(encounter));
+                if (creature.Call<bool>("IsMonster")) Counted(creature, "e" + encounters.IndexOf(encounter));
                 encounter.Current = creature;
                 lastEncounter = Time();
                 TellRoom(Self, $"{Cap(creature.Call<string>("Short") ?? "Something")} wanders in.\n");

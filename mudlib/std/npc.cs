@@ -140,6 +140,7 @@ public class Npc : Living
     /// <summary>Called by the "talk" command. Returns what is shown to the player.</summary>
     public string? Talk(ObjectRef who)
     {
+        spokenAtMs = TimeMs();
         Spoken(who);
         var line = TalkOverride(who);
         if (line == null && chat.Count > 0)
@@ -164,6 +165,7 @@ public class Npc : Living
     /// <summary>Called by the "ask" command.</summary>
     public virtual string? Ask(ObjectRef who, string topic)
     {
+        spokenAtMs = TimeMs();
         Spoken(who);
         topic = topic.ToLowerInvariant().Trim();
         // The best match wins, not the first: an exact key; else the longest key found in what was asked
@@ -295,5 +297,230 @@ public class Npc : Living
             helper.Call("Dismiss");
         }
         Recovered();
+    }
+
+    // ---- Walking (shared by patrols and wanderers) ----
+
+    /// <summary>
+    /// Walk through an exit: the room left reads the leaving line, the room entered the arriving line ({name}: the short description;
+    /// {dir}: the exit; {from}: where it came from as the people there would say it). With lit, the dark reads "Something moves off." and
+    /// "Something comes in." instead (TellRoomLit). The exit and the room must have been chosen already.
+    /// </summary>
+    protected void WalkThrough(ObjectRef here, string direction, ObjectRef destination, string leaveLine, string arriveLine, bool lit)
+    {
+        var label = Cap(QueryLabel());
+        var leave = leaveLine.Replace("{name}", label).Replace("{dir}", direction) + "\n";
+        if (lit) TellRoomLit(here, leave, "Something moves off.\n", Self); else TellRoom(here, leave, Self);
+        MoveObject(Self, destination);
+        var arrive = arriveLine.Replace("{name}", label).Replace("{from}", FromWords(destination, here.Name)) + "\n";
+        if (lit) TellRoomLit(destination, arrive, "Something comes in.\n", Self); else TellRoom(destination, arrive, Self);
+    }
+
+    /// <summary>Where a walker came from, as the people in the new room would say it: "the south", "above", or "somewhere".</summary>
+    protected string FromWords(ObjectRef room, string previous)
+    {
+        foreach (var d in room.Call<List<string>>("QueryExits") ?? new List<string>())
+            if (room.Call<string>("QueryExitPath", d) == previous) return d == "up" ? "above" : d == "down" ? "below" : "the " + d;
+        return "somewhere";
+    }
+
+    /// <summary>May a walker made from this file enter this room? One made under /wiz walks only in its own wizard's home; any other never enters /wiz.</summary>
+    protected bool MayWalkInto(string path)
+    {
+        var mine = Self.ProgramPath.ToLowerInvariant();
+        var there = path.ToLowerInvariant();
+        if (!mine.StartsWith("/wiz/")) return !there.StartsWith("/wiz/");
+        var parts = mine.Split('/');
+        return parts.Length > 3 && there.StartsWith("/wiz/" + parts[2] + "/");
+    }
+
+    // ---- Wandering (docs/BUILDING.md, "Wandering creatures, ranges and generators") ----
+
+    private const string PopulationRegister = "/secure/population";
+    /// <summary>The range it wanders in: a range of its area ("meadow"), a full name ("/domains/x/y:meadow"), or "" for the rooms of the directory it appeared in. A generator gives its own.</summary>
+    protected string WanderRange = "";
+    /// <summary>A leash: never more than this many steps from where it appeared (0: none).</summary>
+    protected int MaxSteps;
+    /// <summary>The lines of a wandering step: {name}, {from} and {dir} as for a patrol.</summary>
+    protected string WanderArrive = "{name} wanders in from {from}.";
+    protected string WanderLeave = "{name} wanders off {dir}.";
+    /// <summary>Seconds it stays still after someone talks to it or asks it something.</summary>
+    protected int WanderTalkPause = 20;
+
+    private int wanderMin, wanderMax, wanderPercent = 100;
+    private string wanderKey = "";
+    private string generatorPath = "";
+    private string wanderHome = "";
+    private string cameFrom = "";
+    private readonly List<string> walk = new();
+    private long spokenAtMs;
+    private int wanderSteps;
+
+    /// <summary>
+    /// Make it wander: at each turn, after a random time between the two (10 seconds at least), it takes a step with this chance. Call it in
+    /// Create(); it joins the population register once it stands in a room. Works for a creature from a generator, a room's spawn or anywhere.
+    /// </summary>
+    protected void SetWander(int minSeconds, int maxSeconds, int percent = 100)
+    {
+        if (maxSeconds <= 0) { wanderMin = wanderMax = 0; return; }
+        wanderMin = Math.Max(10, minSeconds);
+        wanderMax = Math.Max(wanderMin, maxSeconds);
+        wanderPercent = Math.Clamp(percent, 1, 100);
+        CallOut(JoinRegister, 0);
+    }
+
+    private void JoinRegister()
+    {
+        if (generatorPath != "" || wanderKey != "" || wanderMax <= 0 || Environment() is not { } room) return;
+        try { wanderKey = LoadObject(PopulationRegister).Call<string>("Wander") ?? ""; }
+        catch (MudRuntimeException) { wanderKey = ""; }
+        if (wanderKey != "") StartWalk(room.Name);
+    }
+
+    private void StartWalk(string at)
+    {
+        wanderHome = at;
+        walk.Clear();
+        walk.Add(at);
+        cameFrom = "";
+    }
+
+    /// <summary>The pace: min, max and percent (0, 0, 100 for a creature that does not wander).</summary>
+    public List<int> QueryWanderPace() => new() { wanderMin, wanderMax, wanderPercent };
+
+    public string QueryWanderRange() => WanderRange;
+
+    /// <summary>Does it wander now (it has a pace and a range)?</summary>
+    public bool QueryWanders() => wanderMax > 0 && wanderKey != "";
+
+    /// <summary>The generator that made it, or "".</summary>
+    public string QueryGenerator() => generatorPath;
+
+    /// <summary>Steps from where it appeared, counted as the leash counts them.</summary>
+    public int QueryStepsFromHome() => Math.Max(0, walk.Count - 1);
+
+    private bool FromRegister()
+    {
+        var caller = PreviousObject();
+        return caller != null && !caller.IsClone && caller.ProgramPath == PopulationRegister;
+    }
+
+    /// <summary>The register binds a creature it made for a generator: its range, its leash, and whether it may carry a summons. The register only.</summary>
+    public void BindGenerator(string generator, string range, bool noSummons, int maxSteps)
+    {
+        if (!FromRegister() || generatorPath != "") return;
+        generatorPath = generator ?? "";
+        wanderKey = range ?? "";
+        if (maxSteps > 0) MaxSteps = maxSteps;
+        if (noSummons) NoSummonsFromRegister();
+        if (Environment() is { } room) StartWalk(room.Name);
+    }
+
+    /// <summary>A generator's pace for what it makes. The register only.</summary>
+    public void SetWanderFromRegister(int minSeconds, int maxSeconds, int percent, string range)
+    {
+        if (!FromRegister()) return;
+        wanderMin = Math.Max(10, minSeconds);
+        wanderMax = Math.Max(wanderMin, maxSeconds);
+        wanderPercent = Math.Clamp(percent, 1, 100);
+        wanderKey = range ?? wanderKey;
+    }
+
+    /// <summary>A creature of a fast generator never carries a hidden class's summons (decision 14 of the wandering spec). A monster overrides it.</summary>
+    protected virtual void NoSummonsFromRegister() { }
+
+    /// <summary>After a long sleep the register scatters wanderers over the rooms of their range, unseen. The register only.</summary>
+    public void ScatterTo(ObjectRef room)
+    {
+        if (!FromRegister() || Dead || room == null || !room.IsAlive) return;
+        MoveObject(Self, room);
+        StartWalk(room.Name);
+    }
+
+    private bool PlayerIn(ObjectRef room) => AllInventory(room).Any(o => o.IsAlive && o.Call<bool>("IsPlayerCharacter") && (Interactive(o) || o.Call<bool>("QueryLinkDead")));
+
+    private int StepsTo(string path)
+    {
+        var at = walk.IndexOf(path);
+        return at >= 0 ? at : walk.Count;
+    }
+
+    /// <summary>Could a wanderer step into this loaded room? Not a NoWander room, not a Safe one for a monster, not a room that holds the crowd, and not a room where a player is fighting for an aggressive creature.</summary>
+    private bool Suitable(ObjectRef room, bool monster, bool aggressive, int crowd)
+    {
+        if (room.Call<bool>("QueryNoWander")) return false;
+        if (monster && room.Call<bool>("QuerySafe")) return false;
+        if (AllInventory(room).Count(o => o != Self && o.IsAlive && o.Call<bool>("QueryWanders")) >= crowd) return false;
+        if (aggressive && AllInventory(room).Any(o => o.IsAlive && o.Call<bool>("IsPlayerCharacter") && o.Call<bool>("QueryInCombat"))) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// One turn of a wanderer, run by the population register's clock (the register only). Returns 0 if it stayed, 1 if it stepped, 2 if it
+    /// stepped and loaded a room to do it, 3 if it loaded a room and then did not step. It stays if it is dead, fighting or still has an enemy,
+    /// hurt, held, spoken to in the last WanderTalkPause seconds, or if the roll fails; otherwise it takes one ordinary exit it can use, in its
+    /// range and inside its leash, never a hidden one, never back the way it came unless that is the only way, at random.
+    /// </summary>
+    public int WanderTurn(string range, bool mayLoad)
+    {
+        if (!FromRegister() || Dead || !Self.IsAlive || Environment() is not { } here) return 0;
+        var register = PreviousObject()!;
+        wanderKey = range ?? wanderKey;
+        if (!register.Call<bool>("InRange", wanderKey, here.Name))
+        {
+            // Outside its range (the range was edited, a wizard moved it): it does not walk, and is put back, unseen, when nobody is here.
+            if (!PlayerIn(here) && wanderHome != "" && register.Call<bool>("InRange", wanderKey, wanderHome) && FindObject(wanderHome) is { } home)
+            {
+                MoveObject(Self, home);
+                StartWalk(wanderHome);
+            }
+            return 0;
+        }
+        if (QueryInCombat() || Enemies().Count > 0) return 0;
+        if (Vitality < QueryMaxVitality()) return 0;
+        if (QueryMovementBarred() > 0) return 0;
+        if (TimeMs() - spokenAtMs < WanderTalkPause * 1000L) return 0;
+        if (wanderPercent < 100 && Random(100) >= wanderPercent) return 0;
+        var monster = Self.Call<bool>("IsMonster");
+        var aggressive = Self.Call<bool>("QueryAggressive");
+        var crowd = register.Call<int>("QueryCrowd", wanderKey);
+        var choices = new List<(string Dir, string Path)>();
+        foreach (var dir in here.Call<List<string>>("QueryUsableExits", Self) ?? new List<string>())
+        {
+            if (here.Call<bool>("QueryNoWanderExit", dir)) continue;
+            var path = here.Call<string>("QueryExitPath", dir); // ordinary exits only: a hidden exit has no path here
+            if (string.IsNullOrEmpty(path) || path == here.Name || !register.Call<bool>("InRange", wanderKey, path) || !MayWalkInto(path)) continue;
+            if (MaxSteps > 0 && StepsTo(path) > MaxSteps) continue;
+            var room = FindObject(path);
+            if (room == null) { if (mayLoad) choices.Add((dir, path)); continue; }
+            if (Suitable(room, monster, aggressive, crowd)) choices.Add((dir, path));
+        }
+        if (choices.Count > 1) choices.RemoveAll(c => c.Path == cameFrom);
+        if (choices.Count == 0) return 0;
+        var (direction, target) = choices[Random(choices.Count)];
+        var loaded = false;
+        var destination = FindObject(target);
+        if (destination == null)
+        {
+            try { destination = LoadObject(target); loaded = true; }
+            catch (MudRuntimeException) { return 0; }
+            if (!Suitable(destination, monster, aggressive, crowd)) return 3;
+        }
+        cameFrom = here.Name;
+        WalkThrough(here, direction, destination, WanderLeave, WanderArrive, true);
+        var at = walk.IndexOf(target);
+        if (at >= 0) walk.RemoveRange(at + 1, walk.Count - at - 1); else walk.Add(target);
+        wanderSteps++;
+        return loaded ? 2 : 1;
+    }
+
+    public override string Stat()
+    {
+        var text = base.Stat();
+        if (wanderMax <= 0 && generatorPath == "") return text;
+        string note;
+        try { note = LoadObject(PopulationRegister).Call<string>("QueryCreatureNote", Self) ?? ""; }
+        catch (MudRuntimeException) { note = ""; }
+        return text + $"  Wander: range '{wanderKey}', {QueryStepsFromHome()} step(s) from home{(MaxSteps > 0 ? $" (leash {MaxSteps})" : "")}, {wanderSteps} step(s) taken{(generatorPath != "" ? ", generator " + generatorPath : "")}{(note != "" ? "; " + note : "")}\n";
     }
 }

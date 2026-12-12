@@ -1080,6 +1080,7 @@ public abstract class Adventurer : QuestJournal
         // declines below it, so to everyone else these verbs do not exist.
         AddAction("goto", CmdGoto);
         AddAction("stat", CmdStat);
+        AddAction("population", CmdPopulation);
         AddAction("restore", CmdRestore);
         AddAction("slay", CmdSlay);
         AddAction("speed", CmdSpeed);
@@ -2498,6 +2499,17 @@ public abstract class Adventurer : QuestJournal
         var thing = args.Trim() == "" ? null : FindHere(args.Trim());
         if (thing == null) { NotifyFail("Stat what? (a name, me, or here)"); return false; }
         Write((thing.Call<string>("Stat") ?? thing.Name + "\n") + (thing.Domain != "" ? $"  Sandbox object ({thing.Domain}): it cannot leave the workshop.\n" : ""));
+        return true;
+    }
+
+    /// <summary>`population [text]`: every range and its generators, and the rooms' own spawns; level 10: wake, sleep, fill, clear.</summary>
+    private bool CmdPopulation(string args)
+    {
+        if (!IsWizard(LevelStat)) return false;
+        string text;
+        try { text = LoadObject("/secure/population").Call<string>("Command", args ?? "") ?? ""; }
+        catch (MudRuntimeException e) { text = "The population register does not answer: " + e.Message + "\n"; }
+        Write(text == "" ? "Nothing to show.\n" : text);
         return true;
     }
 

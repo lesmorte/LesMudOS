@@ -130,14 +130,7 @@ public class Patrol : Npc
     // ---- Walking ----
 
     /// <summary>May this patrol enter this room? A patrol made under /wiz walks only in its own wizard's home; any other never enters /wiz.</summary>
-    private bool Allowed(string path)
-    {
-        var mine = Self.ProgramPath.ToLowerInvariant();
-        var there = path.ToLowerInvariant();
-        if (!mine.StartsWith("/wiz/")) return !there.StartsWith("/wiz/");
-        var parts = mine.Split('/');
-        return parts.Length > 3 && there.StartsWith("/wiz/" + parts[2] + "/");
-    }
+    private bool Allowed(string path) => MayWalkInto(path);
 
     private void MoveNext()
     {
@@ -160,13 +153,10 @@ public class Patrol : Npc
         try { destination = LoadObject(path); }
         catch (MudRuntimeException) { blocked++; return; }
 
-        var label = Cap(QueryLabel());
-        TellRoom(here, LeaveLine.Replace("{name}", label).Replace("{dir}", direction) + "\n", Self);
-        MoveObject(Self, destination);
+        WalkThrough(here, direction, destination, LeaveLine, ArriveLine, false); // the walking itself is /std/npc's, shared with wanderers
         cursor = next;
         forward = nextForward;
         steps++;
-        TellRoom(destination, ArriveLine.Replace("{name}", label).Replace("{from}", From(destination, here.Name)) + "\n", Self);
         Defend();
     }
 
@@ -177,14 +167,6 @@ public class Patrol : Npc
         if (forward && cursor >= route.Count - 1) nextForward = false;
         else if (!forward && cursor <= 0) nextForward = true;
         return cursor + (nextForward ? 1 : -1);
-    }
-
-    /// <summary>Where the patrol came from, as the people in the new room would say it.</summary>
-    private string From(ObjectRef room, string previous)
-    {
-        foreach (var d in room.Call<List<string>>("QueryExits") ?? new List<string>())
-            if (room.Call<string>("QueryExitPath", d) == previous) return d == "up" ? "above" : d == "down" ? "below" : "the " + d;
-        return "somewhere";
     }
 
     // ---- Talking, fighting, dying ----
