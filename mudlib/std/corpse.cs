@@ -44,6 +44,7 @@ public class Corpse : Thing
     private string skinKind = "";
     private string bloodKind = "";
     private string meatKind = "";
+    private int meatPieces;
     private bool skinTaken;
     private bool bloodTaken;
     private bool meatTaken;
@@ -132,6 +133,8 @@ public class Corpse : Thing
         skinKind = Clean(deceased.Call<string>("get_Skin"));
         bloodKind = Clean(deceased.Call<string>("get_Blood"));
         meatKind = Clean(deceased.Call<string>("get_Meat"));
+        var pieces = deceased.Call<int>("get_MeatPieces");
+        meatPieces = pieces is >= 1 and <= 10 ? pieces : 0;
         spawnRoom = deceased.Call<ObjectRef>("QuerySpawnRoom");
         spawnKey = deceased.Call<string>("QuerySpawnKey") ?? "";
     }
@@ -161,6 +164,9 @@ public class Corpse : Thing
 
     /// <summary>The kind of part this corpse yields for "skin", "bleed" or "butcher" ("wolf"), or "" for none.</summary>
     public string QueryYieldKind(string verb) => verb switch { "skin" => skinKind, "bleed" => bloodKind, "butcher" => meatKind, _ => "" };
+
+    /// <summary>How many pieces of meat this one creature gives, if its file says (a young bear fewer than a grown one); 0: the beast table's number.</summary>
+    public int QueryMeatPieces() => meatPieces;
 
     /// <summary>Has the part for "skin", "bleed" or "butcher" not been taken yet (the corpse declares one and nobody has tried)?</summary>
     public bool QueryYieldAvailable(string verb) => verb switch

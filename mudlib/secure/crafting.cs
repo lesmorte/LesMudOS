@@ -1250,7 +1250,8 @@ public class CraftingDaemon : Thing
                 Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {beast.Part} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.");
                 break;
             case "butcher":
-                Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.");
+                var own = corpse.Call<int>("QueryMeatPieces");
+                Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, own > 0 ? own : beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.");
                 break;
             default:
                 Gathered(who, g.Proficiency, tool, work, mat, 1, $"The blood of {label} spills before you can catch it.", $"You bleed {label}", $"{name} draws blood from {label}.");
