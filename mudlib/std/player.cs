@@ -654,7 +654,7 @@ public class Player : Adventurer
             "           {cmd}channels{/} (your channels), {cmd}channel{/} NAME {cmd}on{/}|{cmd}off{/}, {cmd}shout{/} NAME TEXT or NAME TEXT to speak on one\n" +
             "People:    {cmd}talk{/} (or {cmd}greet{/}) NPC, {cmd}ask{/} NPC {cmd}about{/} TOPIC, {cmd}read{/} THING,\n" +
             "           {cmd}give{/} [N|all] THING {cmd}to{/} PLAYER, {cmd}search{/} [THING] (for hidden things; {cmd}help search{/})\n" +
-            "Crafting:  {cmd}skin{/}, {cmd}bleed{/}, {cmd}harvest{/}, {cmd}craft{/}, {cmd}combine{/}, {cmd}recipes{/}, {cmd}recipe{/}, {cmd}proficiencies{/},\n" +
+            "Crafting:  {cmd}skin{/}, {cmd}bleed{/}, {cmd}butcher{/}, {cmd}harvest{/}, {cmd}craft{/}, {cmd}combine{/}, {cmd}recipes{/}, {cmd}recipe{/}, {cmd}proficiencies{/},\n" +
             "           {cmd}apply{/} THING; with a trainer: {cmd}lessons{/}, {cmd}learn{/} NAME ({cmd}help crafting{/}, or help with one of those words)\n" +
             "Light:     {cmd}light{/} THING, {cmd}extinguish{/} THING, {cmd}fill{/} LANTERN, and the spell {cmd}glow{/} ({cmd}help light{/}); the cellars are dark: bring a light\n" +
             "Ranks:     with a trainer of your calling: {cmd}ranks{/} (what you can learn and what it asks), {cmd}train{/} SKILL (buy the next rank; {cmd}help ranks{/})\n" +
