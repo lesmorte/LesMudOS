@@ -516,13 +516,15 @@ public class PopulationRegister : Thing
         var holding = g.Alive.Count + g.Dues.Count;
         for (var i = holding; i < g.Population; i++) g.Dues.Add(new Due { At = now });
         while (g.Alive.Count + g.Dues.Count > g.Population && g.Dues.Count > 0) g.Dues.RemoveAt(g.Dues.Count - 1);
+        var madeHere = 0;
         foreach (var due in g.Dues.OrderBy(d => d.At).ToList())
         {
-            if (lastMade >= MaxMadePerBeat) return;
+            if (lastMade >= MaxMadePerBeat || madeHere >= 1) return; // one creature a beat for each generator (at most 5 a beat in all)
             if (due.At > now || (due.Corpse != null && due.Corpse.IsAlive)) continue;
             if (g.Home != "" && tracked.Values.Count(t => HomeOf(t.Kind) == g.Home) >= SandboxCreatures) return;
             if (!MakeOne(g, r)) return; // nowhere to put it now: the next beat tries again
             g.Dues.Remove(due);
+            madeHere++;
         }
     }
 

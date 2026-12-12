@@ -152,15 +152,16 @@ def run():
     check("before anyone walks in, the generator is not even known", W(w, f"wcall {POP} QueryAlive {T}gen/rabbits"), "0")
     w.command("wood")
     a.drain(w, 0.3)
-    seen_rooms = []
-    for _ in range(30):
+    seen_rooms, per_beat = [], []
+    for _ in range(40):
         time.sleep(0.3)
         seen_rooms.append(where(w, T + "mob/rabbit", T + "mob/buck"))
+        per_beat.append(int(re.search(r"made=(\d+)", W(w, f"wcall {POP} QueryClock")).group(1)))
         if len(seen_rooms[-1]) >= 4:
             break
     final = seen_rooms[-1]
     check("the wood fills to its population of four", str(len(final)), "4")
-    check("one at a time, over several beats", str(len(seen_rooms[0]) < 4), "True")
+    check("one creature a beat (the register's count for the last beat is never above one)", str(max(per_beat)), "1")
     check("never in the room the player has just entered (w1)", ",".join(r for rooms in seen_rooms[:3] for r in rooms if r == "w1") or "none", "none")
     check("the buck's max of one holds", str(len(where(w, T + "mob/buck")) <= 1), "True")
     st = state(w, "rabbits")
