@@ -187,6 +187,22 @@ public class CardtestOther : CardTable
 """
 
 
+NAIVE = r"""// @inherit /std/thing
+/// <summary>An older kind of table that knows nothing of shared verbs: its join takes any words. It answers to "game", so the card tables leave it the bare word.</summary>
+public class CardtestNaive : Thing
+{
+    public override void Create() { Name = "naive game"; Ids.Add("game"); Ids.Add("naive"); }
+    public override string? Short() => "a naive game";
+    public override void Init()
+    {
+        var who = ThisPlayer();
+        if (who == null || !Interactive(who)) return;
+        AddAction("join", a => { Write("You join the naive game.\n"); return true; });
+    }
+}
+"""
+
+
 def den(cls, short, tables):
     spawn = "".join(f'        MoveObject(CloneObject("{D}{x}"), Self);\n' for x in tables)
     return f"""// @inherit /std/room
@@ -248,9 +264,10 @@ def main():
     os.makedirs(os.path.join(mudlib, "domains", "cardtest"), exist_ok=True)
     h.write(mudlib, D + "highcard", HIGHCARD)
     h.write(mudlib, D + "other", OTHER)
+    h.write(mudlib, D + "naive", NAIVE)
     h.write(mudlib, D + "probe", PROBE)
     h.write(mudlib, D + "den", den("CardtestDen", "Card Den", ["highcard"]))
-    h.write(mudlib, D + "den2", den("CardtestDen2", "Two Tables", ["highcard", "other"]))
+    h.write(mudlib, D + "den2", den("CardtestDen2", "Two Tables", ["naive", "highcard", "other"]))
     proc, log = t.start_driver(work, mudlib)
     clients = []
     try:
@@ -384,15 +401,19 @@ def main():
         for n in ("amy", "bob"):
             chief.command(f"ctele {n} {D}den2")
             t.quiet(people[n], 0.3)
-        check("shared: a bare join with two tables here is for neither", amy.command("join"), "What?", absent=("You take a seat",))
+        check("shared: a bare join with other tables here is left to the older table, which takes any join", amy.command("join"), "You join the naive game.", absent=("You take a seat",))
         check("shared: join other sits at the other table", amy.command("join other"), "You take a seat at the Other table.")
         check("shared: join highcard sits at High Card", amy.command("join highcard"), "You take a seat at the High Card table.")
         check("shared: High Card's seats", hook("seats", room=D + "den2"), "amy||")
+        check("shared: a refusal of an addressed table is its own answer, not passed to the older table's join", amy.command("join highcard"),
+              "You are at the High Card table already.", absent=("naive",))
         check("shared: the other's seats", hook("seats", room=D + "den2", prog=D + "other"), "amy||")
         check("shared: unjoin other leaves only that table", amy.command("unjoin other"), "You leave the Other table.")
         check("shared: still at High Card", hook("seats", room=D + "den2"), "amy||")
+        check("shared: the same for a bare join by someone at the table", amy.command("join"), "You are at the High Card table already.", absent=("naive",))
         check("shared: a bare unjoin is for the table she is at", amy.command("unjoin"), "You leave the High Card table.")
         check("shared: watch high card (two words)", bob.command("watch high card"), "You watch the High Card table.")
+        check("shared: a bare unwatch by an onlooker", bob.command("unwatch"), "You stop watching the High Card table.")
         check("shared: the hook's reset clears the table", hook("reset", room=D + "den2"), "ok")
         check("shared: no one is left there", hook("seats", room=D + "den2"), "||")
 

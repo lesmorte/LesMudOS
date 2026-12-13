@@ -206,6 +206,16 @@ public abstract class CardTable : Item
         return atThis;
     }
 
+    /// <summary>
+    /// The answer to a shared verb this table was addressed by but refuses: written, and the command taken, so that another table's handler of the
+    /// same verb (tried next when a handler returns false) cannot act on it instead.
+    /// </summary>
+    protected bool Refuse(string message)
+    {
+        Write(message.EndsWith("\n") ? message : message + "\n");
+        return true;
+    }
+
     /// <summary>Another game's table: a card table, or anything that answers to "game".</summary>
     private static bool IsTable(ObjectRef ob) => ob.Call<bool>("IsCardTable") || ob.Call<bool>("Id", "game");
 
@@ -219,10 +229,10 @@ public abstract class CardTable : Item
         if (who == null) return false;
         var key = KeyOf(who);
         if (!Addressed(ref args, IsSeated(key) || Watchers.Contains(key))) return false;
-        if (IsSeated(key)) { NotifyFail("You are at the " + GameName + " table already."); return false; }
-        if (Seated.Count(k => !IsHouse(k)) + Waiting.Count >= MaxSeats) { NotifyFail("Every seat at the " + GameName + " table is taken."); return false; }
+        if (IsSeated(key)) return Refuse("You are at the " + GameName + " table already.");
+        if (Seated.Count(k => !IsHouse(k)) + Waiting.Count >= MaxSeats) return Refuse("Every seat at the " + GameName + " table is taken.");
         var refusal = JoinRefusal(who, key);
-        if (refusal != null) { NotifyFail(refusal); return false; }
+        if (refusal != null) return Refuse(refusal);
         var room = Room();
         var later = HandInPlay();
         if (later)
@@ -260,9 +270,9 @@ public abstract class CardTable : Item
             Left(key, "unjoined");
             return true;
         }
-        if (!Seated.Contains(key)) { NotifyFail("You are not at the " + GameName + " table."); return false; }
+        if (!Seated.Contains(key)) return Refuse("You are not at the " + GameName + " table.");
         var refusal = UnjoinRefusal(key);
-        if (refusal != null) { NotifyFail(refusal); return false; }
+        if (refusal != null) return Refuse(refusal);
         Seated.Remove(key);
         Write("You leave the " + GameName + " table.\n");
         if (room != null) TellRoom(room, Nm(key) + " leaves the " + GameName + " table.\n", who);
@@ -278,8 +288,8 @@ public abstract class CardTable : Item
         if (who == null) return false;
         var key = KeyOf(who);
         if (!Addressed(ref args, IsSeated(key) || Watchers.Contains(key))) return false;
-        if (IsSeated(key)) { NotifyFail("You are at the " + GameName + " table already."); return false; }
-        if (!Watchers.Add(key)) { NotifyFail("You are already watching."); return false; }
+        if (IsSeated(key)) return Refuse("You are at the " + GameName + " table already.");
+        if (!Watchers.Add(key)) return Refuse("You are already watching.");
         Write("You watch the " + GameName + " table.\n");
         StartWatch();
         Changed();
@@ -292,7 +302,7 @@ public abstract class CardTable : Item
         if (who == null) return false;
         var key = KeyOf(who);
         if (!Addressed(ref args, Watchers.Contains(key))) return false;
-        if (!Watchers.Remove(key)) { NotifyFail("You are not watching."); return false; }
+        if (!Watchers.Remove(key)) return Refuse("You are not watching.");
         Write("You stop watching the " + GameName + " table.\n");
         Left(key, "unwatched");
         return true;
@@ -456,7 +466,14 @@ public abstract class CardTable : Item
                 graceSeconds = int.Parse(arg) / 1000.0;
                 if (watchTimer != 0) { RemoveCallOut(watchTimer); watchTimer = 0; StartWatch(); }
                 return "ok";
-            case "clock": clockScale = Math.Max(0.001, int.Parse(arg) / 100.0); return "ok";
+            case "clock":
+            {
+                // a running clock keeps the game's own seconds left, at the new scale
+                var left = clockOn ? Math.Max(0, clockDueMs - TimeMs()) / 1000.0 / clockScale : -1;
+                clockScale = Math.Max(0.001, int.Parse(arg) / 100.0);
+                if (left >= 0) StartClock(left);
+                return "ok";
+            }
             case "panel": { var w = arg.Split(' '); panelGapMs = int.Parse(w[0]); panelBudget = int.Parse(w[1]); return "ok"; }
             case "seats": return string.Join(",", Seated) + "|" + string.Join(",", Waiting) + "|" + string.Join(",", Watchers.OrderBy(x => x, StringComparer.Ordinal));
             case "clockleft": return ClockLeft().ToString();
