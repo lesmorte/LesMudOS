@@ -34,6 +34,7 @@ mudlib/std/
   patrol.cs      : Npc that walks a route of rooms (section 3a)
   node.cs        : Thing that holds gatherable charges and regrows (section 3a)
   find.cs        : Thing, treasure in a hidden place that each character takes once, for less each time (Finds, section 9)
+  card_table.cs  : Item, a table for a game of several people in turns: seats, onlookers, the absent taken out, a turn clock, throttled client data (section 16)
 mudlib/secure/
   lost_property.cs  the lost-property store (section 9, Corpses)
   finds.cs          the register of finds: who has taken each hidden stash (section 9, Finds)
@@ -424,6 +425,8 @@ The driver speaks GMCP (telnet option 201; protocol and efuns in [DRIVER_API.md]
 **Room numbers.** `/secure/roomids` gives each room file a whole number, from 1, saved at once to `save/secure/roomids.json` and never reused (a deleted or renamed room keeps its number). Rooms under `/wiz` and room clones get numbers above 1,000,000,000 that are not saved. `area` is the area's name (`area.cs`); a room with no area file says `Elsewhere`; a room under `/wiz/<name>` says `Workshop of <Name>`. `environment` is the room's `Terrain` (`outdoors`, `indoors`, `underground`, `road` or `water`), else its area's, else `outdoors`; the roads and the cellars, barrow and warrens of the Hollow set theirs in their `area.cs`.
 
 **Content's own packages.** Domain content sends `Game.<Domain>.<Name>` through the service's `Content(player, name, data)` (BUILDING.md, "Sending data to a client"): the namespace from the caller's program path, only to a player in the caller's room, plain data within 8 KB, six levels and 1,000 values, at most ten a second per player (the rest dropped). Sandbox code may call it (the master lists it as sandbox-aware); it then reaches only a player inside the caller's own sandbox space, and the driver lets only the wizard in their own workshop receive. `tests/gmcp_content_test.py` proves each rule.
+
+**A table's packages.** `/std/card_table` (BUILDING.md, "A card table") sends a table game's state through `Content`: one table package to everyone at or watching the table, one hand package to each seated player only, an over package when a hand ends and a gone package when someone leaves it, all with a rising `seq`, sent once per change and throttled to at most eight packages a second to one person, so that the engine's limit of ten never drops one. `tests/card_table_test.py` proves who gets what.
 
 **Security.** `GmcpSend` refuses a caller whose program is not under `/std` or `/secure`. The service's public methods, `GmcpFacts` and `GmcpRoomFacts` each check `PreviousObject()`: the service answers only the player body itself (about itself) or `/secure/comm` and `/secure/channels` (about the line they delivered), and the body and the room answer only the service. `Assign` answers only the service. A wizard's object can ask whether a player uses GMCP (one boolean) and nothing else; `tests/gmcp_test.py` has a probe that tries each of these. Player-written text (channel lines) goes to the driver as a plain string and is encoded there.
 

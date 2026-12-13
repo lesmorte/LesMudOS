@@ -1011,6 +1011,44 @@ var sent = LoadObject("/secure/gmcp").Call<bool>("Content", player, "Hand", data
 
 The data is plain: strings, `int`, `long`, `double`, `bool`, `null`, and `List<object?>` and `Dictionary<string, object?>` of those; the driver writes the JSON. The domain comes from the object that calls, never from an argument, so content can send neither the engine's packages (`Char`, `Room`, `Comm`, `Core`) nor another domain's. It reaches only a player in the calling object's room (in the room itself, or carrying the object). Limits: 8 KB of data once encoded, lists and maps six deep, 1,000 values; at most ten content packages a second to one player, from all content together, and **the rest of that second is dropped without a word** (send the whole state, not a stream of changes). A client gets content packages only if it asked for `Game` (`Core.Supports.Set ["Game 1", ...]`) or sent no list at all. In your workshop the same code sends under the name of its directory (`/wiz/<you>/parlour/` sends `Game.Parlour.<Name>`, as it will once published) and reaches only you, in your own workshop.
 
+## A card table
+
+A game for several people at one table in a room (cards, dice, anything played in turns) inherits `/std/card_table` (itself an item that cannot be picked up). It holds no rule of any game; it gives a game the parts every such table needs, so that the game is only its rules. `tests/card_table_test.py` has a small fixture game, High Card, that uses every part.
+
+```csharp
+// @inherit /std/card_table
+public class ParlourHighCard : CardTable
+{
+    public override void Create()
+    {
+        base.Create();                                   // the table's random generator and package numbers
+        Name = "high card table"; Ids.Add("highcard");
+        GameName = "High Card";                          // in the table's lines and in every package ("game")
+        MaxSeats = 5;                                    // the waiting list counts against it
+        TableWords = new[] { "highcard", "high card" };  // "join highcard" where another table shares the room
+        // PanelTable = "Table"; PanelHand = "Hand"; PanelOver = "Over"; PanelGone = "Gone";   the package names (these are the defaults)
+    }
+    protected override bool HandInPlay() => on;          // while true, a join waits for the next hand and the seated cannot stand up
+    protected override Dictionary<string, object?> BuildTable(string forKey, string seat) => ...;   // the public state
+    protected override Dictionary<string, object?>? BuildHand(string key) => ...;                   // one seated player's own data (optional)
+}
+```
+
+**What it gives.**
+
+| Part | What |
+|---|---|
+| `join`, `unjoin`, `watch`, `unwatch` | The commands, with their lines. `Seated` (in the order of play), `Waiting` (joined while a hand was on) and `Watchers` are the game's to read. `SeatWaiting()` at the start of a hand brings the waiting in (those gone lose their place). Override `JoinRefusal`, `Joined`, `UnjoinRefusal` (by default: refused while `HandInPlay()`), `Unjoined`. |
+| Two tables in one room | A verb the tables share (the four above, and any of the game's own that call `Addressed(ref args, atThis)`) is answered by the table that its first word names (`TableWords`, taken off the arguments); without one, by the table the person is at; with only one table in the room, always. Anything that answers to `game` counts as another table too. A bare `join` with two tables and no seat at either is left to the other table's own commands, or gets `What?`. |
+| Someone gone | Every few seconds the table looks for its people; one who has left the room, quit or lost the link for a minute (the grace) loses the seat. In a hand, the game's `TakenOut(key)` is called first, to take their part out (their cards, their turn). Onlookers who walk away are dropped. |
+| The turn clock | One clock: `StartClock(seconds)` (replacing any running), `StopClock()`, `ClockLeft()` (whole seconds, for the client data), and the game's `ClockRanOut()`. Betting windows, move times and the pause between hands are all this clock. |
+| Client data | `Changed()` after anything that changes the table; the sending is done once, 50 ms later: the table package (`BuildTable`, with `you`, `seat`, `event` and `game` added) to the seated, the waiting and the onlookers; the hand package (`BuildHand`) only to the seated player whose own key built it, checked against the body it goes to; `Over(data, line)` once when a hand ends; a gone package (`reason`: `unjoined`, `unwatched`, `removed`, `closed`) to someone no longer at the table but still in the room. Every package has a rising `seq` and the game's name. `Note(line)` keeps a line for the table's `event` (override `NoteWorthy` to leave some out). At most one send each 300 ms, and never more than eight packages to one person in a second (the engine's limit is ten, for all content): the table waits and then sends the whole current state. |
+| Keepsakes and the store | `ReadKeepsake`, `WriteKeepsake`, `ReadInts(body, key, n)`, `WriteInts(body, key, values)` (numbers kept as `a:b:c`), `ReadStore`, `WriteStore`. The domain is the game file's own (the program that inherits the table), so a game under `/domains/parlour/` keeps `parlour.*` keys and the parlour store ("Keeping data"). |
+| The Chronicle | `ReportEvent(key, eventId, subject)`: `/secure/events` `Report` for one person at the table (a wizard makes no history). |
+| Randomness | `Next(n)` and `Shuffle(list)`: the table's own small generator, which the test hook can fix. |
+| The test hook | `TestHook(what, arg)`, only for a level 10 wizard's command (no sandbox code on the stack): `seed N`, `grace MS`, `clock PERCENT` (every delay of the clock scaled), `panel GAP BUDGET`, `seats` (`seated|waiting|watching`), `clockleft`, `reset`; anything else goes to the game's `GameHook(what, arg)`, and `reset` also calls `GameReset()`. |
+| A house player | `HouseKey` (and `HouseName`) for a seat that is no person: it is sent nothing, never taken out, and named by `Nm(key)` as the house. |
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:
