@@ -284,7 +284,7 @@ public class GmcpDaemon : MudObject
         if (room == null) return;
         var facts = room.Call<Dictionary<string, object?>>("GmcpRoomFacts", player);
         if (facts == null) return;
-        var path = room.IsClone ? room.Name : room.ProgramPath;
+        var path = room.Name; // a room's name: its file's path, a clone's name, or the path of a virtual room
         var ids = LoadObject(RoomIds);
         // A room of a wizard's sandbox (or a clone) gets a number that is never saved, and so do the places its exits name.
         var sandbox = room.Domain != "";

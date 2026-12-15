@@ -102,7 +102,7 @@ public class CreditsDaemon : MudObject
     public string Roll(ObjectRef room)
     {
         if (room == null || !room.IsAlive) return "There is no area here.\n";
-        WalkAreas(room.ProgramPath, out var areaName, out var areaDir, out var area);
+        WalkAreas(room.IsClone ? room.ProgramPath : room.Name, out var areaName, out var areaDir, out var area); // the room's name: a virtual room's area is its path's
         if (areaDir == "") return "This place is not part of a named area.\n";
         var counts = new Dictionary<string, int>();
         var seen = 0;

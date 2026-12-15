@@ -39,7 +39,8 @@ public class Doors : MudObject
         var parts = key.Split('|');
         // The caller is one end of the door. For sandbox code (docs/SANDBOX.md) that end is a room of a wizard's home, so a door
         // between two of the game's rooms can never be reached from a workshop.
-        return parts.Length == 2 && parts[0] != parts[1] && (parts[0] == caller.ProgramPath || parts[1] == caller.ProgramPath);
+        // A room is named by its object's name, which for a room loaded from its own file is its program's path (callers that are clones are refused above).
+        return parts.Length == 2 && parts[0] != parts[1] && (parts[0] == caller.Name || parts[1] == caller.Name);
     }
 
     /// <summary>

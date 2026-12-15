@@ -346,7 +346,8 @@ public class EventService : MudObject
             if (area == "") area = room.Call<string>("QueryArea") ?? "";
             if (region == "") region = room.Call<string>("QueryRegion") ?? "";
             LoadPlaces();
-            var row = places!.FirstOrDefault(p => room.ProgramPath.StartsWith(p[0], StringComparison.Ordinal));
+            var where = room.IsClone ? room.ProgramPath : room.Name; // the room's name: its file's path, or the path of a virtual room
+            var row = places!.FirstOrDefault(p => where.StartsWith(p[0], StringComparison.Ordinal));
             if (row != null)
             {
                 if (area == "") area = row[1];
