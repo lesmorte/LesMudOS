@@ -47,6 +47,13 @@ public abstract class MudObject
     public virtual void Create() { }
 
     /// <summary>
+    /// Called once, before Create(), on an object the driver made for a path that has no file of its own (IMaster.VirtualProgram):
+    /// path is the name it is loaded under, which is not its program's path. Never called for any other object, and it cannot be
+    /// called with Call(): only the driver calls it.
+    /// </summary>
+    protected internal virtual void SetupVirtual(string path) { }
+
+    /// <summary>
     /// Called when a living object comes within reach of this object (it
     /// enters this object, enters the same environment, or this object is
     /// moved next to it). ThisPlayer() is that living object. This is where

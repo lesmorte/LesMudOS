@@ -901,7 +901,31 @@ internal sealed partial class Kernel : IDriverServices
     public ObjectRef LoadObject(string path)
     {
         path = ProgramCompiler.NormalizePath(path);
-        return _objects.TryGetValue(path, out var existing) ? existing : Instantiate(_compiler.Get(path), path, isClone: false);
+        if (_objects.TryGetValue(path, out var existing)) return existing;
+        if (VirtualProgramFor(path) is { } program) return Instantiate(program, path, isClone: false, virtualPath: path);
+        return Instantiate(_compiler.Get(path), path, isClone: false);
+    }
+
+    private readonly HashSet<string> _virtualAsking = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The program to load a path with that has no file (IMaster.VirtualProgram), or null: the path has a file or a compiled program,
+    /// there is no master yet, the master is already being asked about this path, the master says nothing, or the answer would put real
+    /// code in sandbox space or the reverse. Null means the load goes on exactly as without virtual objects.
+    /// </summary>
+    private MudProgram? VirtualProgramFor(string path)
+    {
+        if (_master is not { IsAlive: true } || _compiler.HasSource(path) || !_virtualAsking.Add(path)) return null;
+        try
+        {
+            var answer = AskMaster(m => m.VirtualProgram(path));
+            if (string.IsNullOrEmpty(answer)) return null;
+            var programPath = ProgramCompiler.NormalizePath(answer);
+            if (programPath == path || (AskMaster(m => m.ObjectDomain(path, false)) ?? "") != "" || (AskMaster(m => m.ObjectDomain(programPath, false)) ?? "") != "")
+                return null;
+            return _compiler.Get(programPath);
+        }
+        finally { _virtualAsking.Remove(path); }
     }
 
     public ObjectRef CloneObject(string path)
@@ -915,12 +939,12 @@ internal sealed partial class Kernel : IDriverServices
     /// object ThisPlayer(). Whoever is creating it (a command, a room stocking
     /// itself) keeps their own ThisPlayer() for the rest of the execution.
     /// </summary>
-    private ObjectRef Instantiate(MudProgram program, string name, bool isClone)
+    private ObjectRef Instantiate(MudProgram program, string name, bool isClone, string? virtualPath = null)
     {
         var creator = _thisPlayer;
         try
         {
-            return InstantiateCore(program, name, isClone);
+            return InstantiateCore(program, name, isClone, virtualPath);
         }
         finally
         {
@@ -928,7 +952,7 @@ internal sealed partial class Kernel : IDriverServices
         }
     }
 
-    private ObjectRef InstantiateCore(MudProgram program, string name, bool isClone)
+    private ObjectRef InstantiateCore(MudProgram program, string name, bool isClone, string? virtualPath)
     {
         if (program.ObjectType is null)
             throw new MudRuntimeException($"{program.Path} is abstract: it can be inherited but not loaded or cloned");
@@ -982,6 +1006,8 @@ internal sealed partial class Kernel : IDriverServices
             if (handle.Domain.Length > 0) _homeObjects[handle.Domain] = _homeObjects.GetValueOrDefault(handle.Domain) + 1;
             try
             {
+                // A virtual object (IMaster.VirtualProgram) learns the path it is loaded under before it is set up.
+                if (virtualPath != null) In(handle, () => handle.Target!.SetupVirtual(virtualPath));
                 In(handle, () => handle.Target!.Create());
             }
             catch

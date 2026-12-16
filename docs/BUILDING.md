@@ -1049,6 +1049,170 @@ public class ParlourHighCard : CardTable
 | The test hook | `TestHook(what, arg)`, only for a level 10 wizard's command (no sandbox code on the stack): `seed N`, `grace MS`, `clock PERCENT` (every delay of the clock scaled), `panel GAP BUDGET`, `seats` (`seated|waiting|watching`), `clockleft`, `reset`; anything else goes to the game's `GameHook(what, arg)`, and `reset` also calls `GameReset()`. |
 | A house player | `HouseKey` (and `HouseName`) for a seat that is no person: it is sent nothing, never taken out, and named by `Nm(key)` as the house. |
 
+## A maze
+
+A maze is one file that holds the whole maze as data; its rooms are made from it and have no files of their own. A maze at `/domains/x/warren.cs` (it inherits `/std/maze`) has its rooms at `/domains/x/warren/r1c1`, `/domains/x/warren/r2c3` and so on: the directory named after the maze file, beside it, which holds **no files** (a file there would stand in for a room; the lint reports one). When something asks for such a path, the driver finds no file and asks the master, which asks the register of mazes (`/secure/mazes`); the answer is a room of `/std/maze_room`, named by the path. So a maze's room is an ordinary loaded room: exits, `goto`, a player who quits in it and comes back, spawns, generators and wanderers, the area and the Chronicle all work with its path. Only files under `/domains` can be mazes (never a wizard's home).
+
+```csharp
+// @inherit /std/maze
+using LesMudOS.Mudlib;
+
+public class Warren : Maze
+{
+    protected override void Define()
+    {
+        Name("The Warren");                       // for wizards and the lint
+        Level(
+            "14,10,12",                           // one string a row, top (north) to bottom; numbers separated by commas
+            "5,0,5",
+            "3,42,9");
+        Entrance(cell: "r1c1", dir: "west", room: "/domains/x/burrow");   // r1c1's west (8) leads out to a real room ...
+        Exit(cell: "r3c2", dir: "down", room: "/domains/x/den");          // ... which must have its own exit back to the cell
+        Light(1);                                 // a maze is dark unless it says otherwise; Dark() says it again
+        Shape("corridor", "A tunnel", "The tunnel runs on, close and low.", "The tunnel runs between rough walls.");
+        Shape("+down", "", "A shaft drops away into the dark.");
+        Detail("walls,wall", "Packed earth, scored by claws.");
+        Smell("Damp earth."); Sound("Something scratches far off.");    // the rooms' DarkDesc
+        Cell("r3c3").Short("A quiet corner").Long("The tunnel ends in a corner where the air is still.").Item("/domains/x/obj/bone");
+        Cell("r1c3").Block("south", "Roots as thick as an arm close the way south.");
+        Spawn(2, "/domains/x/mob/rabbit");        // anywhere in the maze, topped up every ResetSeconds
+        Wanderer("/domains/x/mob/stoat", range: Self);   // walks the whole maze
+    }
+}
+```
+
+**The numbers.** Each cell is the sum of its openings: **north 1, east 2, south 4, west 8, up 16, down 32**; 0 is solid rock, where no room is made. 14 is east, south and west; 42 is east, west and down. Up leads to the same row and column on the level above (the `Level` before it in the file), down to the level below. Cells are named `r{row}c{col}` from 1; in a maze of more than one level the level comes first: `l2r1c4`.
+
+**Openings must match.** North of one cell needs south of the cell above, east needs west, up needs the down of the level above. A one-way passage is made on purpose: `Cell("r2c1").OneWay("north", because: "a drop you can climb down but not up")` (the cell has the opening, its neighbour has no way back). An opening off the edge of the grid (or up from the first level, or down from the last) must be used by an `Entrance` or an `Exit`; the two are the same, `Exit` is a name for the one you think of as the far end, and a maze may have several of each.
+
+**How a room reads.** By the shape of its openings on its level: one is a `deadend`, two opposite a `corridor`, two at a right angle a `bend`, three a `junction`, four a `cross`; stairs up and down add a sentence (`+up`, `+down`). `Shape(kind, short, long, long, ...)` gives the lines; each room takes one long, chosen by a hash of the maze's path and the cell, so a room always reads the same and two neighbours seldom match. A shape you do not write has a plain default. A cell's own `Short` and `Long` replace its shape's; details are the maze's, then the cell's.
+
+| Member | What |
+|---|---|
+| `Level(rows...)` | One level; call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
+| `Entrance(cell, dir, room)`, `Exit(...)` | A link to a real room, which must have its way back to the cell. |
+| `Shape(kind, short, longs...)` | `deadend`, `corridor`, `bend`, `junction`, `cross`; `+up`, `+down` for the stair sentence. |
+| `Detail`, `Smell`, `Sound`, `Light(n)`, `Dark()` | For every room of the maze. Never `Safe` as a whole. |
+| `Cell(id)` | `.Short`, `.Long`, `.Detail`, `.Item(path)` (put back at reset), `.Spawn(path, n)`, `.Hide(id, path, difficulty, names, foundLine)` (as `HideItem`), `.OneWay(dir, because)`, `.Block(dir, message)` (as `BlockExit`), `.Safe()`. |
+| `Spawn(n, paths...)` | Creatures anywhere: each is put in a cell chosen by `Seed` and the count of resets; the maze tops them up every `ResetSeconds` (300) once one of its rooms has loaded. |
+| `Wanderer(path, range: Self)` | Placed and kept as `Spawn`'s. It walks the maze if its own file calls `SetWander` and leaves `WanderRange` empty: its range is then the rooms of the directory it stands in, which is the maze. A generator can use a maze's rooms too (`DefineRange("warren", "/domains/x/warren/*")` in the area). |
+
+The rooms take their area from the maze file's directory (`/domains/x/area.cs`). `update /domains/x/warren` recompiles the maze and rebuilds every room of it that is loaded, with the people in them; `update` of one room rebuilds that room. A mistake in the grid itself (rows of different lengths, levels of different sizes, a number above 63, a `Cell` or a link on a cell that is not there) stops the maze from loading, and none of its rooms can be made: the error says why. Anything else (an opening with no way back, a cell nobody can reach) does not stop it; `QueryProblems()` on the maze lists it, and the lint (check 22) reports it as an error: every opening matched, every cell reachable from an entrance and an entrance reachable from every cell (a warning past a `OneWay`), the links' rooms exist and lead back, no file in the maze's directory, the spawn and item paths exist, and a wanderer that does not call `SetWander`. The lint also counts a maze's rooms as rooms that exist, so a real room may lead into one. `tests/maze_test.py` has small fixture mazes that use every part.
+
+## What people know
+
+Without any of this, a person answers `ask NPC about X` from the topics typed into their own file (`AddTopic`). Lore adds a **shared table of subjects**: a fact is written once, with a rule for who knows it, and every person who should know it answers with it. It changes nothing for a game that has no table: a person's own topics always come first, and a question nobody has an answer for ends in the person's own shrug, as before.
+
+Knowledge is **bound to a place and to a kind of person**. Who knows a subject is decided by the person's **home** (where they live, not where they stand) and by their **groups** (what sort of person they are), with an exception for any one person either way. A person of one area need not know another area's lore; children can be left out of an answer; one particular child can know it anyway.
+
+### The answer order
+
+For `ask NPC about X` (and the question words below):
+
+1. The person's own topics (`AddTopic`), exactly as before. A match answers and stops.
+2. `Taciturn = true`: the person answers only from their own topics; the shrug.
+3. The lore subject for X: the best key across every row, matched as topics are (exact; else the longest key found in the words; else a key that contains the words, three letters or more). None: the shrug.
+4. `DoesNotKnow` names the subject (a key or the row's id): the shrug. `Knows` names it: skip to 6.
+5. Who knows: the person's home is inside a scope the row names (or its default reach), none of their groups is in `Except`, and, if the row has `Only`, one of their groups is in it. If not, but their home is inside a `Heard` scope (and the group rules allow it), the heard line is the answer. Otherwise the shrug.
+6. The asker: a row with `Asker` needs that the asker does not meet answers with its `Refuse` line, or the shrug.
+7. The answer: the line for the question word if the row has one, else `Answer`; spoken by the person; into the asker's quest journal if the row has `Quest`.
+
+Two rows with the same key: the one whose reach is the **most specific that includes the person** wins (a room, then an area, then a region, then the world; a person's `Knows` counts above all of them). The winner's groups then apply, so a narrow row's `Except` is never passed by a wider row. A hand-written row beats a generated one of the same reach.
+
+The shrug is `Name shrugs. "I can't tell you anything about that."` unless the person has `Shrug("Dunno, mister.")`, which is then spoken as their own line.
+
+### A table
+
+A table is a file under `/lore` that inherits `/std/lore_data`. It has no code, only rows. The folder is found by listing, like `/crafting`, and checked again every few seconds, so a new file needs no list; an edited file is picked up after `update`. One file per area is the convention, plus one for what everyone knows.
+
+```csharp
+// @inherit /std/lore_data
+
+/// <summary>What the people of Hubtown know.</summary>
+public class HubtownLore : LoreData
+{
+    public override void Create()
+    {
+        // Known to the people of the area of the place it is about (the default), and heard of in the rest of the region.
+        Subject("gilded pot,the pot,pot")
+            .About("/domains/hub/inn")
+            .Answer("The Gilded Pot? Best stew for a mile.")
+            .Where("North of the square, under the lamp.")
+            .Heard("region", "In Hubtown, I think. Never been.");
+
+        // Closed to children, open to anyone else in Hubtown.
+        Subject("brass door,speakeasy")
+            .Known(Area("Hubtown"))
+            .Except("child")
+            .Answer("Down the alley, behind the tannery.");
+
+        // Only thieves and guards; and only an asker who has started the quest.
+        Subject("fence,stolen goods")
+            .Known(Area("Hubtown"), Area("The Drains"))
+            .Only("thief,guard")
+            .Answer("There is a man under the bridge who does not ask where things came from.")
+            .Asker(quest: "the-bridge 1")
+            .Refuse("Never heard of any such thing.");
+
+        // Everyone in the region knows the town.
+        Subject("hubtown,the town").Known(Region("Vale")).Answer("Hubtown is the town on the river.");
+    }
+}
+```
+
+| Member of a row | Meaning |
+|---|---|
+| `Subject(keys)` | the words it answers to, comma-separated, lower-cased |
+| `.About(path)` | the room or person it is about; the area of that place is the default reach (nobody outside the area knows it unless the row says so) |
+| `.Known(scopes...)` | who knows it, by home: `Room("/path")`, `Area("Name")`, `Region("Name")`, `World()`. Several add up |
+| `.Except("a,b")`, `.Only("a,b")` | closed to these groups; open only to these groups |
+| `.Answer(line)` | the plain answer, in the speaker's voice, without quotation marks (the person's speech wraps it) |
+| `.Where(line)`, `.Who(line)`, `.What(line)`, `.How(line)` | answers to the question words; without one the plain answer is used |
+| `.Heard(scope, line)` | the vaguer answer of those who have only heard of it: scope `"region"` (the rest of the region) or `Area("Name")`; optional, and a subject without one gets a shrug outside its reach |
+| `.Asker(standing:, quest:, level:)` | what the asker must have: `quest: "id 1"` (that quest at that state or more), `level: 5`. `standing:` names a faction and is, like the ranks' `standing` line, always unmet until factions exist |
+| `.Refuse(line)` | said to an asker who does not meet the needs (default: the shrug) |
+| `.Quest(ids)` | as `AddTopic`'s: the answer and the question go in the asker's quest journal |
+| `.Secret()` | the row is about a hidden place; the lint then keeps it to an area and checks its text |
+| `.Line(id)` | a stable id for tests and `DoesNotKnow`; default: the first key |
+
+### The person
+
+Set in a person's `Create()`:
+
+| Member | Meaning |
+|---|---|
+| `Group("child")`, `Group("thief,guard")` | the groups the person is in, any number. A group is a registered word (`/secure/tags`, `GroupList`: child, guard, merchant, thief, priest, scholar, noble, stranger, drunk), so a typo is a lint error |
+| `Home(path)` | where their knowledge comes from: a room or a domain folder. Default: the area of the room they were **first placed in**; a wanderer keeps the home it started in |
+| `Knows("key or id")`, `DoesNotKnow("key or id")` | override every rule of the row, either way: the child who knows, the scholar who does not |
+| `Shrug(line)` | their own "I don't know", spoken |
+| `Role(line)` | how others describe them, for the people rows below: `Role("the blacksmith, in the smithy on the square")` |
+| `Taciturn = true` | answers only from their own topics |
+
+`QueryKnows(subject)` returns what a person would do (`answer`, `heard`, `refuse`, or empty for a shrug), for tests.
+
+### Question words
+
+`ask NPC about X` is the form taught. Also understood: `ask NPC where is X` (`where's`, `where are`, `where can I find`), `who is X` (`who's`, `who are`), `what is X` (`what's`, `what are`) and `how do I X` (`how can I`, `how to`). The person is the first word or words, as far as the question word. A person's own topics are still matched on X alone, so nothing that exists changes.
+
+### People and places for free
+
+Two subjects need no row. **Its people**: each peaceful person whose home is in an area and who has a `Role` line can be asked about by the area's people ("Garth? The blacksmith, in the smithy on the square."). **Its places**: a room with `Directions("Past the market, through the gate and on your left.")` can be asked about by its area's people by its short description, with or without "the" ("The Gilded Pot? Past the market, ..."). Without `Role` or `Directions` nothing is made. **No place is made** for a room behind a hidden exit, for a room of an area that sets `Sealed = true`, or for anything under `/wiz`; a hand-written row about such a place must be `.Secret()`.
+
+### Wizard command
+
+- `lore X` (level 1): the rows of the subject X, with their reach, groups, heard lines and needs.
+- `lore X who`: every person now in the world who would answer from lore, grouped by area, with which line (answer, heard, refuse), as you would be asked. The quickest check of "do the children know?". Their own topics are not shown.
+- `lore NPC`: one person's home, groups, exceptions, role, and which subjects they would answer.
+
+### Conventions
+
+One file per area; answers in the speaker's voice; `.Heard` lines vague; nothing a hidden place would want kept (the lint checks every row's text against the world's forbidden names unless the row is `.Secret()`). `tests/lore_test.py` has a fixture table, people in four areas of two regions, and every case above; `tests/lint_area.py` check 23 reads the tables and the people:
+
+- every group is registered; every `Area`, `Region`, `Room`, `About` and `Home` exists; every `Asker` quest is defined somewhere and every `standing` faction exists;
+- no two rows share a key with the same reach; every `Knows` and `DoesNotKnow` names a key or id of a row;
+- a row about a place behind a hidden exit or in a sealed area is an error unless `.Secret()`, and a secret row reaches no further than an area;
+- a warning for a row that no person in its areas would answer.
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:

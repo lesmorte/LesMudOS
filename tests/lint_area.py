@@ -306,6 +306,7 @@ class Mudlib:
     def __init__(self, root):
         self.root = root
         self.cache = {}
+        self.mazes = {}
 
     def abspath(self, mudpath):
         return os.path.join(self.root, mudpath.lstrip("/") + ".cs")
@@ -321,6 +322,46 @@ class Mudlib:
         if mudpath not in self.cache:
             self.cache[mudpath] = Source(mudpath, self.abspath(mudpath))
         return self.cache[mudpath]
+
+    def maze(self, mudpath):
+        """The maze defined by the file at this path (a MazeDef), or None if there is no such file or it does not inherit /std/maze."""
+        if mudpath not in self.mazes:
+            self.mazes[mudpath] = MazeDef(self.source(mudpath)) if self.is_file(mudpath) and self.source(mudpath).inherit == "/std/maze" else None
+        return self.mazes[mudpath]
+
+    def cell_of(self, mudpath):
+        """For the path of a maze's room (no file of its own: docs/BUILDING.md, "A maze"), (maze, cell id); else None."""
+        if "/" not in mudpath.strip("/") or self.is_file(mudpath):
+            return None
+        parent, _, cell = mudpath.rpartition("/")
+        if not parent.startswith("/domains/") or not CELL_RE.fullmatch(cell):
+            return None
+        maze = self.maze(parent)
+        return (maze, cell) if maze is not None and cell in maze.cells else None
+
+    def exists(self, mudpath):
+        """A file, or a maze's room."""
+        return self.is_file(mudpath) or self.cell_of(mudpath) is not None
+
+    def exits_of(self, mudpath):
+        """The (direction, destination) exits of a room: its file's, or for a maze's room its cell's."""
+        cell = self.cell_of(mudpath)
+        if cell is not None:
+            return list(cell[0].exits(cell[1]).items())
+        if not self.is_file(mudpath):
+            return []
+        return exits_in(self.source(mudpath).toks) + gated_exits_in(self.source(mudpath).toks)
+
+    def all_paths_under(self, mudpath):
+        """Every .cs file in the directory of that name (none if there is no such directory)."""
+        top = os.path.join(self.root, mudpath.lstrip("/"))
+        out = []
+        for dirpath, _dirnames, filenames in os.walk(top):
+            for fn in filenames:
+                if fn.endswith(".cs"):
+                    rel = os.path.relpath(os.path.join(dirpath, fn), self.root).replace(os.sep, "/")
+                    out.append("/" + rel[:-3])
+        return sorted(out)
 
     def all_paths(self):
         out = []
@@ -802,8 +843,9 @@ def lint_generators(lib, everything, report):
             ranges[d + ":" + m.group(1).lower()] = (pats, re.findall(r'"([^"]+)"', m.group(3) or ""), ap)
         for m in re.finditer(r'Generators\.Add\(\s*"([^"]+)"\s*\)', text):
             listed.setdefault(m.group(1), []).append(ap)
+    rooms = everything + maze_rooms(lib, everything)
     for key, (pats, excepts, ap) in ranges.items():
-        if not any(any(_matches(pt, q) for pt in pats) and not any(_matches(e, q) for e in excepts) for q in everything):
+        if not any(any(_matches(pt, q) for pt in pats) and not any(_matches(e, q) for e in excepts) for q in rooms):
             report(ap, 21, WARN, f"range {key} matches no room")
     for p in everything:
         src = lib.source(p)
@@ -856,10 +898,10 @@ def lint_generators(lib, everything, report):
             if not spawn_in:
                 report(p, 21, ERROR, "no SpawnIn and no single room in the range")
         for room in spawn_in:
-            if not lib.is_file(room):
+            if not lib.exists(room):
                 report(p, 21, ERROR, f"SpawnIn room {room} does not exist")
                 continue
-            rtext = lib.source(room).text
+            rtext = lib.source(room).text if lib.is_file(room) else ""
             if rng is not None and not (any(_matches(pt, room) for pt in rng[0]) and not any(_matches(e, room) for e in rng[1])):
                 report(p, 21, ERROR, f"SpawnIn room {room} is outside its range")
             if re.search(r"\bSafe\s*=\s*true", rtext):
@@ -869,6 +911,516 @@ def lint_generators(lib, everything, report):
         if pop and xp:
             per_hour = pop * 3600 / max(30, respawn)
             report(p, 21, "INFO", f"supply: at most {per_hour:.0f} creatures an hour, about {per_hour * sum(xp) / len(xp):.0f} experience and {per_hour * sum(gold) / len(gold):.0f} gold")
+
+
+# ---- Check 22: mazes (docs/BUILDING.md, "A maze"). The grid is read from the file's Level(...) rows; nothing is compiled. ----
+
+CELL_RE = re.compile(r"(?:l([1-9]\d*))?r([1-9]\d*)c([1-9]\d*)")
+MAZE_DIRS = (("north", 1, (0, -1, 0)), ("east", 2, (0, 0, 1)), ("south", 4, (0, 1, 0)), ("west", 8, (0, 0, -1)), ("up", 16, (-1, 0, 0)), ("down", 32, (1, 0, 0)))
+MAZE_BACK = {1: 4, 4: 1, 2: 8, 8: 2, 16: 32, 32: 16}
+MAZE_KINDS = ("deadend", "corridor", "bend", "junction", "cross", "+up", "+down")
+
+
+def call_end(toks, k):
+    """The index just past the closing parenthesis of the call whose name is at toks[k] (k + 1 if there is no call)."""
+    if not is_op(at(toks, k + 1), "("):
+        return k + 1
+    depth, j = 0, k + 1
+    while j < len(toks):
+        if is_op(toks[j], "("):
+            depth += 1
+        elif is_op(toks[j], ")"):
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return j
+
+
+def named_args(toks, k):
+    """The arguments of a call as (label or None, tokens)."""
+    if not is_op(at(toks, k + 1), "("):
+        return []
+    args, cur, depth, j = [], [], 0, k + 2
+    while j < len(toks):
+        t = toks[j]
+        if t[0] == "op" and t[1] in "([{":
+            depth += 1
+        elif t[0] == "op" and t[1] in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if depth == 0 and is_op(t, ","):
+            args.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+        j += 1
+    if cur:
+        args.append(cur)
+    return [(a[0][1], a[2:]) if len(a) >= 3 and a[0][0] == "id" and is_op(a[1], ":") else (None, a) for a in args]
+
+
+class MazeDef:
+    """What a maze file says, read from its tokens: levels, links, cells' marks, spawns. errors holds the mistakes that stop it loading."""
+
+    def __init__(self, src):
+        self.path = src.path
+        self.levels, self.links, self.notes, self.spawns, self.wanderers, self.kinds = [], [], {}, [], [], []
+        self.errors = []
+        toks = src.toks
+        k = 0
+        while k < len(toks):
+            t = toks[k]
+            top = t[0] == "id" and not is_op(at(toks, k - 1), ".") and is_op(at(toks, k + 1), "(")
+            if top and t[1] == "Level":
+                rows = []
+                for _label, arg in named_args(toks, k):
+                    text = literal(arg)
+                    if text is None:
+                        self.errors.append("a Level row is not a plain string")
+                        continue
+                    row = []
+                    for part in text.split(","):
+                        part = part.strip()
+                        if re.fullmatch(r"-?\d+", part):
+                            row.append(int(part))
+                        else:
+                            self.errors.append(f"level {len(self.levels) + 1}: '{part}' is not a number")
+                            row.append(0)
+                    rows.append(row)
+                self.levels.append(rows)
+            elif top and t[1] in ("Entrance", "Exit"):
+                args = named_args(toks, k)
+                named = {label: literal(arg) for label, arg in args if label}
+                plain = [literal(arg) for label, arg in args if not label]
+                order = [n for n in ("cell", "dir", "room") if n not in named]
+                for n, v in zip(order, plain):
+                    named[n] = v
+                self.links.append((t[1], named.get("cell") or "", (named.get("dir") or "").lower(), named.get("room") or ""))
+            elif top and t[1] == "Cell":
+                args = named_args(toks, k)
+                cid = literal(args[0][1]) if args else None
+                note = self.notes.setdefault(cid or "?", {"oneway": set(), "block": set(), "items": [], "spawns": [], "hide": []})
+                j = call_end(toks, k)
+                while is_op(at(toks, j), ".") and at(toks, j + 1)[0] == "id" and is_op(at(toks, j + 2), "("):
+                    method, margs = toks[j + 1][1], [literal(a) for _l, a in named_args(toks, j + 1)]
+                    if method == "OneWay" and margs and margs[0]:
+                        note["oneway"].add(margs[0].lower())
+                    elif method == "Block" and margs and margs[0]:
+                        note["block"].add(margs[0].lower())
+                    elif method == "Item" and margs and margs[0]:
+                        note["items"].append(margs[0])
+                    elif method == "Spawn" and margs and margs[0]:
+                        note["spawns"].append(margs[0])
+                    elif method == "Hide" and len(margs) > 1 and margs[1]:
+                        note["hide"].append(margs[1])
+                    j = call_end(toks, j + 1)
+                k = j
+                continue
+            elif top and t[1] == "Spawn":
+                self.spawns += [literal(a) for _l, a in named_args(toks, k) if literal(a)]
+            elif top and t[1] == "Wanderer":
+                args = named_args(toks, k)
+                if args and literal(args[0][1]):
+                    self.wanderers.append(literal(args[0][1]))
+            elif top and t[1] == "Shape":
+                args = named_args(toks, k)
+                if args and literal(args[0][1]) is not None:
+                    self.kinds.append(literal(args[0][1]).lower())
+            k += 1
+        self.cells = {}
+        self._structure()
+
+    def cell_id(self, l, r, c):
+        return (f"l{l + 1}" if len(self.levels) > 1 else "") + f"r{r + 1}c{c + 1}"
+
+    def number(self, l, r, c):
+        if 0 <= l < len(self.levels) and 0 <= r < self.rows and 0 <= c < self.cols:
+            return self.levels[l][r][c]
+        return None
+
+    def parse(self, cid):
+        m = CELL_RE.fullmatch(cid or "")
+        if not m or (m.group(1) is None) != (len(self.levels) <= 1):
+            return None
+        pos = (int(m.group(1) or 1) - 1, int(m.group(2)) - 1, int(m.group(3)) - 1)
+        return pos if self.number(*pos) is not None else None
+
+    def _structure(self):
+        e = self.errors
+        self.rows = self.cols = 0
+        if not self.levels:
+            e.append("no Level")
+            return
+        self.rows = len(self.levels[0])
+        self.cols = len(self.levels[0][0]) if self.rows else 0
+        if len(self.levels) > 9:
+            e.append(f"{len(self.levels)} levels (at most 9)")
+        if self.rows > 30 or self.cols > 30:
+            e.append(f"a level is {self.rows} by {self.cols} (at most 30 by 30)")
+        for l, level in enumerate(self.levels):
+            if len(level) != self.rows:
+                e.append(f"level {l + 1} has {len(level)} rows, level 1 has {self.rows}")
+            for r, row in enumerate(level):
+                if len(row) != self.cols:
+                    e.append(f"level {l + 1} row {r + 1} has {len(row)} numbers, not {self.cols}")
+                for n in row:
+                    if not 0 <= n <= 63:
+                        e.append(f"level {l + 1} row {r + 1}: {n} is not a number from 0 to 63")
+        if e:
+            return
+        for kind, cid, d, room in self.links:
+            pos = self.parse(cid)
+            if pos is None or self.number(*pos) == 0:
+                e.append(f"{kind} names {cid}, which is not a cell")
+            if d not in dict((n, b) for n, b, _ in MAZE_DIRS):
+                e.append(f"{kind} at {cid}: '{d}' is not a direction")
+            if not room:
+                e.append(f"{kind} at {cid} names no room")
+        for cid, note in self.notes.items():
+            pos = self.parse(cid)
+            if pos is None or self.number(*pos) == 0:
+                e.append(f'Cell("{cid}") is not a cell')
+            for d in note["oneway"] | note["block"]:
+                if d not in [n for n, _, _ in MAZE_DIRS]:
+                    e.append(f'Cell("{cid}"): \'{d}\' is not a direction')
+        for kind in self.kinds:
+            if kind not in MAZE_KINDS:
+                e.append(f"Shape '{kind}' is not one of {', '.join(MAZE_KINDS)}")
+        if e:
+            return
+        for l in range(len(self.levels)):
+            for r in range(self.rows):
+                for c in range(self.cols):
+                    if self.levels[l][r][c]:
+                        self.cells[self.cell_id(l, r, c)] = (l, r, c)
+
+    def exits(self, cid):
+        """A cell's exits, as its room has them: direction -> destination (a cell's path or a linked room)."""
+        out = {}
+        l, r, c = self.cells[cid]
+        n = self.levels[l][r][c]
+        for name, bit, (dl, dr, dc) in MAZE_DIRS:
+            if not n & bit:
+                continue
+            other = self.number(l + dl, r + dr, c + dc)
+            if other is None:
+                link = next((x for x in self.links if x[1] == cid and x[2] == name), None)
+                if link:
+                    out[name] = link[3]
+            elif other:
+                out[name] = self.path + "/" + self.cell_id(l + dl, r + dr, c + dc)
+        return out
+
+
+def maze_rooms(lib, everything):
+    """The paths of every maze's rooms."""
+    out = []
+    for p in everything:
+        if p.startswith("/domains/") and lib.source(p).inherit == "/std/maze":
+            maze = lib.maze(p)
+            out += [p + "/" + cid for cid in maze.cells]
+    return out
+
+
+def lint_mazes(lib, scoped, report):
+    """Check 22: every maze file: its grid, its openings, its links to real rooms, reachability, stray files, its spawns."""
+    for p in scoped:
+        if lib.source(p).inherit != "/std/maze":
+            continue
+        maze = lib.maze(p)
+        for msg in maze.errors:
+            report(p, 22, ERROR, msg)
+        for q in lib.all_paths_under(p):
+            report(p, 22, ERROR, f"{q} is a file in the maze's directory (it would stand in for a room of the maze)")
+        for path in maze.spawns + maze.wanderers + [x for note in maze.notes.values() for x in note["items"] + note["spawns"] + note["hide"]]:
+            if path.startswith(PATH_PREFIXES) and not lib.is_file(path):
+                report(p, 22, ERROR, f"spawn or item {path} does not exist")
+        for path in maze.wanderers:
+            if lib.is_file(path):
+                text = lib.source(path).text
+                if not re.search(r"\bSetWander\(\s*[1-9]", text):
+                    report(p, 22, WARN, f"wanderer {path} does not call SetWander, so it will stand still")
+                elif re.search(r'\bWanderRange\s*=\s*"[^"]+"', text):
+                    report(p, 22, WARN, f"wanderer {path} sets its own WanderRange; the maze's rooms are its range only if it leaves it empty")
+        if maze.errors:
+            continue
+        names = [n for n, _, _ in MAZE_DIRS]
+        for kind, cid, d, room in maze.links:
+            l, r, c = maze.cells[cid]
+            bit = dict((n, b) for n, b, _ in MAZE_DIRS)[d]
+            step = MAZE_DIRS[names.index(d)][2]
+            if not maze.levels[l][r][c] & bit:
+                report(p, 22, ERROR, f"{kind} at {cid}: the cell has no opening {d} (its number lacks {bit})")
+            elif maze.number(l + step[0], r + step[1], c + step[2]) is not None:
+                report(p, 22, ERROR, f"{kind} at {cid}: {d} leads to {maze.cell_id(l + step[0], r + step[1], c + step[2])}, not out of the maze")
+            if not lib.is_file(room):
+                report(p, 22, ERROR, f"{kind} at {cid}: the room {room} does not exist")
+            elif p + "/" + cid not in [dest for _, dest in lib.exits_of(room) + hidden_exits_in(lib.source(room).toks)]:
+                report(p, 22, ERROR, f"{kind} at {cid}: the room {room} has no way back to {p}/{cid}")
+        for cid, (l, r, c) in maze.cells.items():
+            n = maze.levels[l][r][c]
+            for name, bit, (dl, dr, dc) in MAZE_DIRS:
+                if not n & bit:
+                    continue
+                other = maze.number(l + dl, r + dr, c + dc)
+                if other is None:
+                    if not any(x[1] == cid and x[2] == name for x in maze.links):
+                        report(p, 22, ERROR, f"{cid} opens {name} out of the maze, and no Entrance or Exit uses it")
+                elif other == 0:
+                    report(p, 22, ERROR, f"{cid} opens {name} into solid rock ({maze.cell_id(l + dl, r + dr, c + dc)} is 0)")
+                elif not other & MAZE_BACK[bit]:
+                    if name not in maze.notes.get(cid, {}).get("oneway", ()):
+                        report(p, 22, ERROR, f"{cid} opens {name} into {maze.cell_id(l + dl, r + dr, c + dc)}, which has no way back (mark it OneWay if that is meant)")
+                elif name in maze.notes.get(cid, {}).get("oneway", ()):
+                    report(p, 22, WARN, f"{cid} is marked OneWay {name}, but {maze.cell_id(l + dl, r + dr, c + dc)} has the way back")
+            for d in maze.notes.get(cid, {}).get("oneway", set()) | maze.notes.get(cid, {}).get("block", set()):
+                if not n & dict((x, b) for x, b, _ in MAZE_DIRS)[d]:
+                    report(p, 22, ERROR, f'Cell("{cid}") marks {d}, but the cell has no opening {d}')
+        starts = sorted({cid for _, cid, _, _ in maze.links})
+        if not starts:
+            report(p, 22, ERROR, "no Entrance")
+            continue
+
+        def reach(reverse):
+            seen, todo = set(starts), list(starts)
+            while todo:
+                l, r, c = maze.cells[todo.pop()]
+                for _name, bit, (dl, dr, dc) in MAZE_DIRS:
+                    other = maze.number(l + dl, r + dr, c + dc)
+                    if not other:
+                        continue
+                    if (other & MAZE_BACK[bit]) if reverse else (maze.levels[l][r][c] & bit):
+                        nid = maze.cell_id(l + dl, r + dr, c + dc)
+                        if nid not in seen:
+                            seen.add(nid)
+                            todo.append(nid)
+            return seen
+        forward, backward = reach(False), reach(True)
+        one_ways = any(note["oneway"] for note in maze.notes.values())
+        for cid in maze.cells:
+            if cid not in forward:
+                report(p, 22, ERROR, f"{cid} cannot be reached from an entrance")
+            elif cid not in backward:
+                report(p, 22, WARN if one_ways else ERROR, f"{cid} has no way back to an entrance" + (" (past a OneWay)" if one_ways else ""))
+# ---- Check 23: what people know (docs/BUILDING.md, "What people know") ----
+LORE_TEXT_CALLS = ("Answer", "Where", "Who", "What", "How", "Refuse")
+LORE_CHAIN = LORE_TEXT_CALLS + ("About", "Known", "Except", "Only", "Heard", "Asker", "Quest", "Secret", "Line")
+
+
+def read_groups(lib):
+    """The registered group words of /secure/tags (its GroupList lines), or None when the mudlib has no registry."""
+    if not lib.is_file("/secure/tags"):
+        return None
+    words = set()
+    for m in re.finditer(r'GroupList\("([^"]*)"\)', lib.source("/secure/tags").text):
+        words.update(m.group(1).split())
+    return words
+
+
+def area_files(lib, everything):
+    """{directory: (area name, region name, sealed)} for every area file (an area.cs that inherits /std/area)."""
+    out = {}
+    for p in everything:
+        if not p.endswith("/area") or lib.source(p).inherit != "/std/area":
+            continue
+        text = lib.source(p).text
+        name = re.search(r'\bAreaName\s*=\s*"([^"]*)"', text)
+        region = re.search(r'\bRegionName\s*=\s*"([^"]*)"', text)
+        out[p[: -len("/area")]] = (name.group(1) if name else "", region.group(1) if region else "", bool(re.search(r"\bSealed\s*=\s*true", text)))
+    return out
+
+
+def area_dir_of(path, areas):
+    """The directory of the area a file or folder belongs to: the nearest one, going up, that has an area file; or None."""
+    d = path if path in areas else path.rsplit("/", 1)[0] if "/" in path else ""
+    while d:
+        if d in areas:
+            return d
+        d = d.rsplit("/", 1)[0] if "/" in d else ""
+    return None
+
+
+def lore_rows(src):
+    """The rows of a lore table: for each Subject(...) chain, a dict of what it says (keys, id, about, scopes, groups, heard, needs, secret, texts)."""
+    toks = src.toks
+    rows = []
+    for k in range(len(toks)):
+        if not (is_id(toks[k], "Subject") and is_op(at(toks, k + 1), "(") and not is_op(at(toks, k - 1), ".")):
+            continue
+        parts = call_parts(toks, k)
+        keys_lit = lit_value(parts[0][0]) if parts and parts[0] else None
+        row = {"keys": [x.strip().lower() for x in (keys_lit or "").split(",") if x.strip()], "id": None, "about": None, "known": [], "heard": [], "except": [],
+               "only": [], "standing": None, "quest": None, "secret": False, "texts": [], "calls": []}
+        # the chain: from here to the next ';' outside brackets
+        j, depth = k, 0
+        while j < len(toks):
+            t = toks[j]
+            if is_op(t, "(") or is_op(t, "[") or is_op(t, "{"):
+                depth += 1
+            elif is_op(t, ")") or is_op(t, "]") or is_op(t, "}"):
+                depth -= 1
+            elif is_op(t, ";") and depth <= 0:
+                break
+            if t[0] == "id" and is_op(at(toks, j - 1), ".") and t[1] in LORE_CHAIN:
+                row["calls"].append((t[1], j))
+            j += 1
+        for name, at_k in row["calls"]:
+            pos, named = call_parts(toks, at_k)
+            first = lit_value(pos[0]) if pos and len(pos[0]) == 1 else None
+            if name == "Line":
+                row["id"] = first
+            elif name == "About":
+                row["about"] = first
+            elif name == "Secret":
+                row["secret"] = True
+            elif name in LORE_TEXT_CALLS:
+                if first is not None:
+                    row["texts"].append(first)
+            elif name in ("Except", "Only"):
+                row[name.lower()] += [w for w in re.split(r"[,\s]+", first or "") if w]
+            elif name == "Quest":
+                pass
+            elif name == "Asker":
+                for key in ("standing", "quest"):
+                    if key in named:
+                        row[key] = lit_value(named[key])
+            elif name == "Known" or name == "Heard":
+                for a in pos:
+                    for q in range(len(a)):
+                        if a[q][0] == "id" and a[q][1] in ("Area", "Region", "Room", "World") and is_op(at(a, q + 1), "("):
+                            kind = a[q][1].lower()
+                            val = lit_value([at(a, q + 2)]) if is_str(at(a, q + 2)) else ""
+                            (row["known"] if name == "Known" else row["heard"]).append((kind, val))
+                        elif name == "Heard" and a is pos[0] and len(a) == 1 and is_str(a[0]) and a[0][1].raw == "region":
+                            row["heard"].append(("region", ""))
+                if name == "Heard" and len(pos) > 1:
+                    line = lit_value(pos[1]) if len(pos[1]) == 1 else None
+                    if line is not None:
+                        row["texts"].append(line)
+        if row["id"] is None and row["keys"]:
+            row["id"] = row["keys"][0]
+        rows.append(row)
+    return rows
+
+
+def lint_lore(lib, everything, report):
+    """Check 23: lore tables (every file that inherits /std/lore_data) and the people who use them: groups registered; every Area, Region, About, Room and
+    Home exists; no two rows with one key and one reach; Knows and DoesNotKnow name a key or an id; a row's text passes the forbidden names unless it is
+    secret, and a secret row reaches no further than an area; a row about a place behind a hidden exit or in a sealed area is secret; asker needs name
+    a quest or a faction that exists; a subject no one in its areas would answer is a warning."""
+    tables = [p for p in everything if lib.source(p).inherit == "/std/lore_data"]
+    people = [p for p in everything if lib.source(p).inherit in ("/std/npc", "/std/monster") and p.startswith("/domains/")]
+    if not tables and not people:
+        return
+    groups = read_groups(lib)
+    areas = area_files(lib, everything)
+    names = {v[0].lower(): v[1] for v in areas.values() if v[0]}
+    regions = {v[1].lower() for v in areas.values() if v[1]}
+    hidden_to, sealed_dirs = set(), {d for d, v in areas.items() if v[2]}
+    quest_ids = set()
+    for p in everything:
+        t = lib.source(p).text
+        quest_ids.update(re.findall(r'(?:DefineQuest|SetQuest)\(\s*"([^"]+)"', t))
+        if p.startswith("/domains/"):
+            hidden_to.update(dest for _d, dest in hidden_exits_in(lib.source(p).toks))
+    all_rows = []
+    for p in tables:
+        for row in lore_rows(lib.source(p)):
+            row["file"] = p
+            all_rows.append(row)
+
+    def reach_of(row):
+        scopes = {f"{k}:{v.lower()}" for k, v in row["known"]}
+        if not scopes and row["about"]:
+            d = area_dir_of(row["about"], areas)
+            scopes = {"area:" + areas[d][0].lower()} if d else {"about:" + row["about"]}
+        return frozenset(scopes)
+
+    for p in tables:
+        for row in (r for r in all_rows if r["file"] == p):
+            label = f"row '{row['id']}'"
+            if not row["keys"]:
+                report(p, 23, ERROR, "a Subject has no literal keys")
+                continue
+            for g in row["except"] + row["only"]:
+                if groups is not None and g not in groups:
+                    report(p, 23, ERROR, f"{label}: group '{g}' is not registered (/secure/tags GroupList)")
+            for kind, val in row["known"] + row["heard"]:
+                if kind == "area" and val.lower() not in names:
+                    report(p, 23, ERROR, f"{label}: Area(\"{val}\") names no area")
+                if kind == "region" and val and val.lower() not in regions:
+                    report(p, 23, ERROR, f"{label}: Region(\"{val}\") names no region")
+                if kind == "room" and not lib.is_file(val):
+                    report(p, 23, ERROR, f"{label}: Room(\"{val}\") does not exist")
+            if row["about"] and not lib.is_path(row["about"]):
+                report(p, 23, ERROR, f"{label}: About {row['about']} does not exist")
+            if row["standing"]:
+                faction = row["standing"].split()[0]
+                if not lib.is_file("/factions/" + faction):
+                    report(p, 23, ERROR, f"{label}: Asker standing names the faction '{faction}', which does not exist")
+            if row["quest"]:
+                qid = row["quest"].rsplit(" ", 1)[0] if re.search(r" \d+$", row["quest"]) else row["quest"]
+                if qid not in quest_ids:
+                    report(p, 23, ERROR, f"{label}: Asker quest '{qid}' is not defined by any DefineQuest or SetQuest")
+            if not row["known"] and not row["about"]:
+                report(p, 23, ERROR, f"{label}: no Known and no About: nobody would know it")
+            if not row["secret"]:
+                for text in row["texts"]:
+                    for name in FORBIDDEN_NAMES:
+                        if re.search(r"\b" + re.escape(name), text, re.IGNORECASE):
+                            report(p, 23, ERROR, f'{label}: text contains the forbidden name "{name}" (mark the row .Secret() if it is about a hidden place)')
+                places = [row["about"]] + [v for k, v in row["known"] if k == "room"]
+                for place in (x for x in places if x):
+                    if place in hidden_to:
+                        report(p, 23, ERROR, f"{label}: {place} is behind a hidden exit; mark the row .Secret()")
+                    d = area_dir_of(place, areas)
+                    if d in sealed_dirs:
+                        report(p, 23, ERROR, f"{label}: {place} is in a sealed area; mark the row .Secret()")
+            else:
+                if any(k in ("region", "world") for k, _v in row["known"]):
+                    report(p, 23, ERROR, f"{label}: a secret row may reach no further than an area")
+            for other in all_rows:
+                if other is row or other["file"] < p or (other["file"] == p and all_rows.index(other) < all_rows.index(row)):
+                    continue
+                shared = set(row["keys"]) & set(other["keys"])
+                if shared and reach_of(row) == reach_of(other):
+                    report(p, 23, ERROR, f"{label} and row '{other['id']}' ({other['file']}) share the key '{sorted(shared)[0]}' and the same reach")
+    ids_and_keys = {x for r in all_rows for x in r["keys"] + [r["id"]] if x}
+    # Where a person lives, as far as the files say: the area of their own file, and the area of every file (a room, a generator) that names them.
+    npc_areas = set()
+    people_set = set(people)
+    for p in everything:
+        if not p.startswith("/domains/"):
+            continue
+        d = area_dir_of(p, areas)
+        if not d:
+            continue
+        if p in people_set:
+            npc_areas.add(areas[d][0].lower())
+        elif any(is_str(t) and t[1].raw in people_set for t in lib.source(p).toks):
+            npc_areas.add(areas[d][0].lower())
+    for p in people:
+        src = lib.source(p)
+        for word in string_after_call(src.toks, "Group"):
+            for g in re.split(r"[,\s]+", word):
+                if g and groups is not None and g not in groups:
+                    report(p, 23, ERROR, f"Group(\"{g}\"): the group is not registered (/secure/tags GroupList)")
+        for call in ("Knows", "DoesNotKnow"):
+            for word in string_after_call(src.toks, call):
+                if word.lower() not in ids_and_keys:
+                    report(p, 23, ERROR, f"{call}(\"{word}\") names no key or id of any lore row")
+        for word in string_after_call(src.toks, "Home"):
+            if not lib.is_path(word):
+                report(p, 23, ERROR, f"Home(\"{word}\") does not exist")
+    for row in all_rows:
+        reach = reach_of(row)
+        wide = any(x.startswith(("region:", "world:", "room:", "about:")) for x in reach)
+        if row["known"] and wide or not reach:
+            continue
+        if people and not any(x[len("area:"):] in npc_areas for x in reach if x.startswith("area:")):
+            report(row["file"], 23, WARN, f"row '{row['id']}': no person lives in its area(s), so no one would answer it")
 
 
 def run(root, flt, extra=()):
@@ -909,15 +1461,15 @@ def run(root, flt, extra=()):
         elif not lib.is_file(src.inherit):
             report(p, 4, ERROR, f"inherits {src.inherit}, which does not exist")
 
-        # Check 1: every exit names an existing file.
+        # Check 1: every exit names an existing file (or a maze's room).
         for direction, dest in exits + gated:
-            if not lib.is_file(dest):
+            if not lib.exists(dest):
                 report(p, 1, ERROR, f'exit "{direction}" leads to {dest}, which does not exist')
 
         # Check 2: every exit has a way back (a warning: one-way exits are sometimes deliberate).
         for direction, dest in exits + gated:
-            if lib.is_file(dest):
-                back = [d for _, d in exits_in(lib.source(dest).toks) + gated_exits_in(lib.source(dest).toks)]
+            if lib.exists(dest):
+                back = [d for _, d in lib.exits_of(dest)]
                 if p not in back:
                     report(p, 2, WARN, f'exit "{direction}" to {dest} has no exit back to {p}')
 
@@ -944,7 +1496,7 @@ def run(root, flt, extra=()):
         strings = [t[1] for t in src.toks if t[0] == "str"]
         for lit in strings:
             # Check 3: path strings name something that exists.
-            if not lit.interp and lit.raw.startswith(PATH_PREFIXES) and not lib.is_path(lit.raw):
+            if not lit.interp and lit.raw.startswith(PATH_PREFIXES) and not lib.is_path(lit.raw) and lib.cell_of(lit.raw) is None:
                 report(p, 3, ERROR, f"string names {lit.raw}, which does not exist")
             # Check 7: colour tags are documented and closed.
             for msg in tag_problems(lit_view(lit)):
@@ -1056,6 +1608,8 @@ def run(root, flt, extra=()):
     lint_tags(lib, everything, report)
     lint_words(lib, everything, report)
     lint_generators(lib, everything, report)
+    lint_mazes(lib, [p for p in everything if in_scope(p)], report)
+    lint_lore(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)
