@@ -653,6 +653,7 @@ public class Player : Adventurer
             "           {cmd}shout off{/} / {cmd}shout on{/} (stop or hear shouts), {cmd}ignore{/} [PLAYER], {cmd}unignore{/} PLAYER,\n" +
             "           {cmd}channels{/} (your channels), {cmd}channel{/} NAME {cmd}on{/}|{cmd}off{/}, {cmd}shout{/} NAME TEXT or NAME TEXT to speak on one\n" +
             "People:    {cmd}talk{/} (or {cmd}greet{/}) NPC, {cmd}ask{/} NPC {cmd}about{/} TOPIC, {cmd}read{/} THING,\n" +
+            "           You can also ask where, who, what or how: {cmd}ask guard where is the inn{/}.\n" +
             "           {cmd}give{/} [N|all] THING {cmd}to{/} PLAYER, {cmd}search{/} [THING] (for hidden things; {cmd}help search{/})\n" +
             "Crafting:  {cmd}skin{/}, {cmd}bleed{/}, {cmd}butcher{/}, {cmd}harvest{/}, {cmd}craft{/}, {cmd}combine{/}, {cmd}recipes{/}, {cmd}recipe{/}, {cmd}proficiencies{/},\n" +
             "           {cmd}apply{/} THING; with a trainer: {cmd}lessons{/}, {cmd}learn{/} NAME ({cmd}help crafting{/}, or help with one of those words)\n" +
@@ -674,6 +675,7 @@ public class Player : Adventurer
               "          {cmd}goto{/} <room path or player> move yourself to a room or to a player\n" +
               "          {cmd}home{/}                       go to your own workroom, ~/workroom.cs ({cmd}help home{/})\n" +
               "          {cmd}stat{/} <thing|me|here>       show the numbers of a creature, item or room\n" +
+              "          {cmd}lore{/} <subject> [who]|<npc>   what people know: a subject's rows, who would answer it, or one person's home and groups\n" +
               "          {cmd}invis{/} / {cmd}vis{/}                hide yourself from mortals and lower wizards / be seen again (saved; {cmd}score{/} reminds you)\n" +
               $"          Your home directory is {{cmd}}{HomePath}{{/}}; ~ in a path means it. In your home you may use every file\n" +
               "          command below, plus update and clone, at any wizard level.\n");

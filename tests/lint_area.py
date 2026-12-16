@@ -1204,6 +1204,223 @@ def lint_mazes(lib, scoped, report):
                 report(p, 22, ERROR, f"{cid} cannot be reached from an entrance")
             elif cid not in backward:
                 report(p, 22, WARN if one_ways else ERROR, f"{cid} has no way back to an entrance" + (" (past a OneWay)" if one_ways else ""))
+# ---- Check 23: what people know (docs/BUILDING.md, "What people know") ----
+LORE_TEXT_CALLS = ("Answer", "Where", "Who", "What", "How", "Refuse")
+LORE_CHAIN = LORE_TEXT_CALLS + ("About", "Known", "Except", "Only", "Heard", "Asker", "Quest", "Secret", "Line")
+
+
+def read_groups(lib):
+    """The registered group words of /secure/tags (its GroupList lines), or None when the mudlib has no registry."""
+    if not lib.is_file("/secure/tags"):
+        return None
+    words = set()
+    for m in re.finditer(r'GroupList\("([^"]*)"\)', lib.source("/secure/tags").text):
+        words.update(m.group(1).split())
+    return words
+
+
+def area_files(lib, everything):
+    """{directory: (area name, region name, sealed)} for every area file (an area.cs that inherits /std/area)."""
+    out = {}
+    for p in everything:
+        if not p.endswith("/area") or lib.source(p).inherit != "/std/area":
+            continue
+        text = lib.source(p).text
+        name = re.search(r'\bAreaName\s*=\s*"([^"]*)"', text)
+        region = re.search(r'\bRegionName\s*=\s*"([^"]*)"', text)
+        out[p[: -len("/area")]] = (name.group(1) if name else "", region.group(1) if region else "", bool(re.search(r"\bSealed\s*=\s*true", text)))
+    return out
+
+
+def area_dir_of(path, areas):
+    """The directory of the area a file or folder belongs to: the nearest one, going up, that has an area file; or None."""
+    d = path if path in areas else path.rsplit("/", 1)[0] if "/" in path else ""
+    while d:
+        if d in areas:
+            return d
+        d = d.rsplit("/", 1)[0] if "/" in d else ""
+    return None
+
+
+def lore_rows(src):
+    """The rows of a lore table: for each Subject(...) chain, a dict of what it says (keys, id, about, scopes, groups, heard, needs, secret, texts)."""
+    toks = src.toks
+    rows = []
+    for k in range(len(toks)):
+        if not (is_id(toks[k], "Subject") and is_op(at(toks, k + 1), "(") and not is_op(at(toks, k - 1), ".")):
+            continue
+        parts = call_parts(toks, k)
+        keys_lit = lit_value(parts[0][0]) if parts and parts[0] else None
+        row = {"keys": [x.strip().lower() for x in (keys_lit or "").split(",") if x.strip()], "id": None, "about": None, "known": [], "heard": [], "except": [],
+               "only": [], "standing": None, "quest": None, "secret": False, "texts": [], "calls": []}
+        # the chain: from here to the next ';' outside brackets
+        j, depth = k, 0
+        while j < len(toks):
+            t = toks[j]
+            if is_op(t, "(") or is_op(t, "[") or is_op(t, "{"):
+                depth += 1
+            elif is_op(t, ")") or is_op(t, "]") or is_op(t, "}"):
+                depth -= 1
+            elif is_op(t, ";") and depth <= 0:
+                break
+            if t[0] == "id" and is_op(at(toks, j - 1), ".") and t[1] in LORE_CHAIN:
+                row["calls"].append((t[1], j))
+            j += 1
+        for name, at_k in row["calls"]:
+            pos, named = call_parts(toks, at_k)
+            first = lit_value(pos[0]) if pos and len(pos[0]) == 1 else None
+            if name == "Line":
+                row["id"] = first
+            elif name == "About":
+                row["about"] = first
+            elif name == "Secret":
+                row["secret"] = True
+            elif name in LORE_TEXT_CALLS:
+                if first is not None:
+                    row["texts"].append(first)
+            elif name in ("Except", "Only"):
+                row[name.lower()] += [w for w in re.split(r"[,\s]+", first or "") if w]
+            elif name == "Quest":
+                pass
+            elif name == "Asker":
+                for key in ("standing", "quest"):
+                    if key in named:
+                        row[key] = lit_value(named[key])
+            elif name == "Known" or name == "Heard":
+                for a in pos:
+                    for q in range(len(a)):
+                        if a[q][0] == "id" and a[q][1] in ("Area", "Region", "Room", "World") and is_op(at(a, q + 1), "("):
+                            kind = a[q][1].lower()
+                            val = lit_value([at(a, q + 2)]) if is_str(at(a, q + 2)) else ""
+                            (row["known"] if name == "Known" else row["heard"]).append((kind, val))
+                        elif name == "Heard" and a is pos[0] and len(a) == 1 and is_str(a[0]) and a[0][1].raw == "region":
+                            row["heard"].append(("region", ""))
+                if name == "Heard" and len(pos) > 1:
+                    line = lit_value(pos[1]) if len(pos[1]) == 1 else None
+                    if line is not None:
+                        row["texts"].append(line)
+        if row["id"] is None and row["keys"]:
+            row["id"] = row["keys"][0]
+        rows.append(row)
+    return rows
+
+
+def lint_lore(lib, everything, report):
+    """Check 23: lore tables (every file that inherits /std/lore_data) and the people who use them: groups registered; every Area, Region, About, Room and
+    Home exists; no two rows with one key and one reach; Knows and DoesNotKnow name a key or an id; a row's text passes the forbidden names unless it is
+    secret, and a secret row reaches no further than an area; a row about a place behind a hidden exit or in a sealed area is secret; asker needs name
+    a quest or a faction that exists; a subject no one in its areas would answer is a warning."""
+    tables = [p for p in everything if lib.source(p).inherit == "/std/lore_data"]
+    people = [p for p in everything if lib.source(p).inherit in ("/std/npc", "/std/monster") and p.startswith("/domains/")]
+    if not tables and not people:
+        return
+    groups = read_groups(lib)
+    areas = area_files(lib, everything)
+    names = {v[0].lower(): v[1] for v in areas.values() if v[0]}
+    regions = {v[1].lower() for v in areas.values() if v[1]}
+    hidden_to, sealed_dirs = set(), {d for d, v in areas.items() if v[2]}
+    quest_ids = set()
+    for p in everything:
+        t = lib.source(p).text
+        quest_ids.update(re.findall(r'(?:DefineQuest|SetQuest)\(\s*"([^"]+)"', t))
+        if p.startswith("/domains/"):
+            hidden_to.update(dest for _d, dest in hidden_exits_in(lib.source(p).toks))
+    all_rows = []
+    for p in tables:
+        for row in lore_rows(lib.source(p)):
+            row["file"] = p
+            all_rows.append(row)
+
+    def reach_of(row):
+        scopes = {f"{k}:{v.lower()}" for k, v in row["known"]}
+        if not scopes and row["about"]:
+            d = area_dir_of(row["about"], areas)
+            scopes = {"area:" + areas[d][0].lower()} if d else {"about:" + row["about"]}
+        return frozenset(scopes)
+
+    for p in tables:
+        for row in (r for r in all_rows if r["file"] == p):
+            label = f"row '{row['id']}'"
+            if not row["keys"]:
+                report(p, 23, ERROR, "a Subject has no literal keys")
+                continue
+            for g in row["except"] + row["only"]:
+                if groups is not None and g not in groups:
+                    report(p, 23, ERROR, f"{label}: group '{g}' is not registered (/secure/tags GroupList)")
+            for kind, val in row["known"] + row["heard"]:
+                if kind == "area" and val.lower() not in names:
+                    report(p, 23, ERROR, f"{label}: Area(\"{val}\") names no area")
+                if kind == "region" and val and val.lower() not in regions:
+                    report(p, 23, ERROR, f"{label}: Region(\"{val}\") names no region")
+                if kind == "room" and not lib.is_file(val):
+                    report(p, 23, ERROR, f"{label}: Room(\"{val}\") does not exist")
+            if row["about"] and not lib.is_path(row["about"]):
+                report(p, 23, ERROR, f"{label}: About {row['about']} does not exist")
+            if row["standing"]:
+                faction = row["standing"].split()[0]
+                if not lib.is_file("/factions/" + faction):
+                    report(p, 23, ERROR, f"{label}: Asker standing names the faction '{faction}', which does not exist")
+            if row["quest"]:
+                qid = row["quest"].rsplit(" ", 1)[0] if re.search(r" \d+$", row["quest"]) else row["quest"]
+                if qid not in quest_ids:
+                    report(p, 23, ERROR, f"{label}: Asker quest '{qid}' is not defined by any DefineQuest or SetQuest")
+            if not row["known"] and not row["about"]:
+                report(p, 23, ERROR, f"{label}: no Known and no About: nobody would know it")
+            if not row["secret"]:
+                for text in row["texts"]:
+                    for name in FORBIDDEN_NAMES:
+                        if re.search(r"\b" + re.escape(name), text, re.IGNORECASE):
+                            report(p, 23, ERROR, f'{label}: text contains the forbidden name "{name}" (mark the row .Secret() if it is about a hidden place)')
+                places = [row["about"]] + [v for k, v in row["known"] if k == "room"]
+                for place in (x for x in places if x):
+                    if place in hidden_to:
+                        report(p, 23, ERROR, f"{label}: {place} is behind a hidden exit; mark the row .Secret()")
+                    d = area_dir_of(place, areas)
+                    if d in sealed_dirs:
+                        report(p, 23, ERROR, f"{label}: {place} is in a sealed area; mark the row .Secret()")
+            else:
+                if any(k in ("region", "world") for k, _v in row["known"]):
+                    report(p, 23, ERROR, f"{label}: a secret row may reach no further than an area")
+            for other in all_rows:
+                if other is row or other["file"] < p or (other["file"] == p and all_rows.index(other) < all_rows.index(row)):
+                    continue
+                shared = set(row["keys"]) & set(other["keys"])
+                if shared and reach_of(row) == reach_of(other):
+                    report(p, 23, ERROR, f"{label} and row '{other['id']}' ({other['file']}) share the key '{sorted(shared)[0]}' and the same reach")
+    ids_and_keys = {x for r in all_rows for x in r["keys"] + [r["id"]] if x}
+    # Where a person lives, as far as the files say: the area of their own file, and the area of every file (a room, a generator) that names them.
+    npc_areas = set()
+    people_set = set(people)
+    for p in everything:
+        if not p.startswith("/domains/"):
+            continue
+        d = area_dir_of(p, areas)
+        if not d:
+            continue
+        if p in people_set:
+            npc_areas.add(areas[d][0].lower())
+        elif any(is_str(t) and t[1].raw in people_set for t in lib.source(p).toks):
+            npc_areas.add(areas[d][0].lower())
+    for p in people:
+        src = lib.source(p)
+        for word in string_after_call(src.toks, "Group"):
+            for g in re.split(r"[,\s]+", word):
+                if g and groups is not None and g not in groups:
+                    report(p, 23, ERROR, f"Group(\"{g}\"): the group is not registered (/secure/tags GroupList)")
+        for call in ("Knows", "DoesNotKnow"):
+            for word in string_after_call(src.toks, call):
+                if word.lower() not in ids_and_keys:
+                    report(p, 23, ERROR, f"{call}(\"{word}\") names no key or id of any lore row")
+        for word in string_after_call(src.toks, "Home"):
+            if not lib.is_path(word):
+                report(p, 23, ERROR, f"Home(\"{word}\") does not exist")
+    for row in all_rows:
+        reach = reach_of(row)
+        wide = any(x.startswith(("region:", "world:", "room:", "about:")) for x in reach)
+        if row["known"] and wide or not reach:
+            continue
+        if people and not any(x[len("area:"):] in npc_areas for x in reach if x.startswith("area:")):
+            report(row["file"], 23, WARN, f"row '{row['id']}': no person lives in its area(s), so no one would answer it")
 
 
 def run(root, flt, extra=()):
@@ -1392,6 +1609,7 @@ def run(root, flt, extra=()):
     lint_words(lib, everything, report)
     lint_generators(lib, everything, report)
     lint_mazes(lib, [p for p in everything if in_scope(p)], report)
+    lint_lore(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)

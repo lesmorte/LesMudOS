@@ -184,7 +184,107 @@ public class Npc : Living
         }
         if (best >= 0) return Answer(who, topic, best);
         if (loose >= 0) return Answer(who, topic, loose);
-        return $"{Name} shrugs. \"I can't tell you anything about that.\"";
+        var asked = questionWord;
+        questionWord = "";
+        return LoreAnswer(who, topic, asked) ?? Shrugs();
+    }
+
+    // ---- What people know (docs/BUILDING.md, "What people know") ----
+
+    private const string LoreDaemon = "/secure/lore";
+
+    /// <summary>True for a person that answers only from its own topics, never from what people know (a gatekeeper with one line, a monster that talks).</summary>
+    protected bool Taciturn;
+
+    private readonly List<string> loreGroups = new();
+    private readonly List<string> loreKnows = new();
+    private readonly List<string> loreDoesNotKnow = new();
+    private string loreHome = "", loreRole = "", loreShrug = "", firstRoom = "", questionWord = "";
+    private List<string>? homeCache;
+    private bool loreNoted;
+
+    /// <summary>Groups this person belongs to (registered words, comma-separated; any number of calls): child, guard, merchant, thief, ...</summary>
+    protected void Group(string groups)
+    {
+        foreach (var g in (groups ?? "").Split(',')) { var w = g.Trim().ToLowerInvariant(); if (w != "" && !loreGroups.Contains(w)) loreGroups.Add(w); }
+    }
+
+    /// <summary>Where this person's knowledge comes from: a room, or a domain folder. Default: the area of the first room it was placed in.</summary>
+    protected void Home(string path) { loreHome = path ?? ""; homeCache = null; }
+
+    /// <summary>This person knows this subject (a key or a line id of a lore row) whatever the row says of who may.</summary>
+    protected void Knows(string keyOrId) { if ((keyOrId ?? "").Trim() != "") loreKnows.Add(keyOrId.Trim().ToLowerInvariant()); }
+
+    /// <summary>This person does not know this subject (a key or a line id), whatever the row says.</summary>
+    protected void DoesNotKnow(string keyOrId) { if ((keyOrId ?? "").Trim() != "") loreDoesNotKnow.Add(keyOrId.Trim().ToLowerInvariant()); }
+
+    /// <summary>This person's own "I don't know", said as speech. Default: shrugs, "I can't tell you anything about that."</summary>
+    protected void Shrug(string line) => loreShrug = line ?? "";
+
+    /// <summary>How others describe this person, for the answers about people ("the blacksmith, in the smithy on the square"). Without it nobody can be asked about this one.</summary>
+    protected void Role(string line) => loreRole = line ?? "";
+
+    private string Shrugs() => loreShrug != "" ? Speech(loreShrug) : $"{Name} shrugs. \"I can't tell you anything about that.\"";
+
+    public List<string> QueryGroups() => new(loreGroups);
+    public List<string> QueryKnowsList() => new(loreKnows);
+    public List<string> QueryDoesNotKnowList() => new(loreDoesNotKnow);
+    public string QueryRole() => loreRole;
+    public bool QueryTaciturn() => Taciturn;
+    public bool QueryLoreAware() => true;
+
+    /// <summary>
+    /// Where this person's knowledge comes from, as room path, area name and region name (any may be ""). From Home, or else the room it was first
+    /// placed in; kept for good once found, so a wanderer keeps the home it started in.
+    /// </summary>
+    public List<string> QueryHome()
+    {
+        if (homeCache != null) return new List<string>(homeCache);
+        string at = loreHome, room = "";
+        if (at == "") { if (firstRoom == "" && Environment() is { } here) firstRoom = here.Name; at = firstRoom; room = at; }
+        if (at == "") return new List<string> { "", "", "" };
+        List<string>? found = null;
+        try { found = LoadObject(LoreDaemon).Call<List<string>>("ResolveHome", at); }
+        catch (MudRuntimeException) { }
+        homeCache = found ?? new List<string> { room, "", "" };
+        return new List<string>(homeCache);
+    }
+
+    /// <summary>What this person would do if asked about a subject: "answer", "heard", "refuse" or "" (a shrug). For tests and the wizard command.</summary>
+    public string QueryKnows(string subject)
+    {
+        if (Taciturn) return "";
+        try { return LoadObject(LoreDaemon).Call<string>("QueryVerdict", Self, subject ?? "") ?? ""; }
+        catch (MudRuntimeException) { return ""; }
+    }
+
+    public override void OnMoved(ObjectRef? from)
+    {
+        base.OnMoved(from);
+        if (loreNoted || Environment() is not { } room) return;
+        loreNoted = true;
+        if (firstRoom == "") firstRoom = room.Name;
+        try { LoadObject(LoreDaemon).Call("RegisterNpc", Self); }
+        catch (MudRuntimeException) { }
+    }
+
+    /// <summary>Called by the "ask" command for the forms "ask NPC where is X" (word where, who, what or how). An NPC's own topics are matched on X alone, as for "about".</summary>
+    public string? AskWord(ObjectRef who, string word, string subject)
+    {
+        questionWord = word ?? "";
+        try { return Ask(who, subject); }
+        finally { questionWord = ""; }
+    }
+
+    private string? LoreAnswer(ObjectRef who, string topic, string word)
+    {
+        if (Taciturn) return null;
+        List<string>? r;
+        try { r = LoadObject(LoreDaemon).Call<List<string>>("Lookup", Self, who, topic, word); }
+        catch (MudRuntimeException) { return null; }
+        if (r == null || r.Count < 3 || r[1] == "") return null;
+        RecordQuest(who, r[2], $"ask {Name} about {topic.Replace("{", "{{")}", r[1]);
+        return Speech(r[1]);
     }
 
     /// <summary>The reply to a topic. A topic that belongs to quests is also written, with the question, in the asker's quest journal.</summary>

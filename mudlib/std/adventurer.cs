@@ -1081,6 +1081,7 @@ public abstract class Adventurer : QuestJournal
         AddAction("goto", CmdGoto);
         AddAction("stat", CmdStat);
         AddAction("population", CmdPopulation);
+        AddAction("lore", CmdLore);
         AddAction("restore", CmdRestore);
         AddAction("slay", CmdSlay);
         AddAction("speed", CmdSpeed);
@@ -2291,15 +2292,68 @@ public abstract class Adventurer : QuestJournal
         return true;
     }
 
+    private static readonly string[] QuestionWords = { "where", "who", "what", "how" };
+
+    /// <summary>
+    /// The question forms after the person asked: "where is X", "where's X", "where are X", "where can I find X", the same for who and what
+    /// (is, 's, are), and "how do I X", "how can I X", "how to X". Returns the word and X, or null.
+    /// </summary>
+    private static (string Word, string Subject)? QuestionForm(string text)
+    {
+        var words = text.Trim().TrimEnd('?', '.', '!').Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2) return null;
+        var first = words[0].ToLowerInvariant();
+        if (first.EndsWith("'s") && QuestionWords.Contains(first.Substring(0, first.Length - 2)) && first != "how's") return (first.Substring(0, first.Length - 2), string.Join(" ", words.Skip(1)));
+        if (!QuestionWords.Contains(first)) return null;
+        var second = words[1].ToLowerInvariant();
+        string[] skip;
+        if (first == "how")
+        {
+            if (second == "to") skip = new[] { second };
+            else if (words.Length > 2 && (second == "do" || second == "can" || second == "should" || second == "would") && words[2].ToLowerInvariant() == "i") skip = new[] { second, "i" };
+            else return null;
+        }
+        else if (first == "where" && words.Length > 4 && second == "can" && words[2].ToLowerInvariant() == "i" && words[3].ToLowerInvariant() == "find") skip = new[] { second, "i", "find" };
+        else if (second == "is" || second == "are") skip = new[] { second };
+        else return null;
+        var subject = string.Join(" ", words.Skip(1 + skip.Length));
+        return subject == "" ? null : (first, subject);
+    }
+
     private bool CmdAsk(string args)
     {
-        var split = args.IndexOf(" about ", StringComparison.Ordinal);
-        if (split < 0) { NotifyFail("Usage: {cmd}ask{/} NPC {cmd}about{/} TOPIC"); return false; }
         var room = Environment();
-        var npc = room == null ? null : Present(args.Substring(0, split).Trim(), room);
-        if (npc == null) { NotifyFail("Ask whom?"); return false; }
-        var reply = npc.Call<string>("Ask", Self, args.Substring(split + 7).Trim());
-        Write(reply == null ? $"{Cap(npc.Call<string>("QueryLabel") ?? "It")} does not answer.\n" : reply + "\n");
+        var split = args.IndexOf(" about ", StringComparison.Ordinal);
+        if (split >= 0)
+        {
+            var npc = room == null ? null : Present(args.Substring(0, split).Trim(), room);
+            if (npc == null) { NotifyFail("Ask whom?"); return false; }
+            var reply = npc.Call<string>("Ask", Self, args.Substring(split + 7).Trim());
+            Write(reply == null ? $"{Cap(npc.Call<string>("QueryLabel") ?? "It")} does not answer.\n" : reply + "\n");
+            return true;
+        }
+        // "ask NPC where is X": the person is the first word or words, as far as the question word.
+        var parts = args.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 1; room != null && i < parts.Length; i++)
+        {
+            if (QuestionForm(string.Join(" ", parts.Skip(i))) is not { } form) continue;
+            if (Present(string.Join(" ", parts.Take(i)), room) is not { } who) continue;
+            var reply = who.Call<bool>("QueryLoreAware") ? who.Call<string>("AskWord", Self, form.Word, form.Subject) : who.Call<string>("Ask", Self, form.Subject);
+            Write(reply == null ? $"{Cap(who.Call<string>("QueryLabel") ?? "It")} does not answer.\n" : reply + "\n");
+            return true;
+        }
+        NotifyFail("Usage: {cmd}ask{/} NPC {cmd}about{/} TOPIC");
+        return false;
+    }
+
+    /// <summary>`lore SUBJECT`, `lore SUBJECT who`, `lore NPC` (wizards, level 1): what people know (the lore daemon).</summary>
+    private bool CmdLore(string args)
+    {
+        if (!IsWizard(LevelStat)) return false;
+        string text;
+        try { text = LoadObject("/secure/lore").Call<string>("Command", args ?? "") ?? ""; }
+        catch (MudRuntimeException e) { text = "The lore daemon does not answer: " + e.Message + "\n"; }
+        Write(text == "" ? "Nothing to show.\n" : text);
         return true;
     }
 

@@ -1099,6 +1099,120 @@ public class Warren : Maze
 
 The rooms take their area from the maze file's directory (`/domains/x/area.cs`). `update /domains/x/warren` recompiles the maze and rebuilds every room of it that is loaded, with the people in them; `update` of one room rebuilds that room. A mistake in the grid itself (rows of different lengths, levels of different sizes, a number above 63, a `Cell` or a link on a cell that is not there) stops the maze from loading, and none of its rooms can be made: the error says why. Anything else (an opening with no way back, a cell nobody can reach) does not stop it; `QueryProblems()` on the maze lists it, and the lint (check 22) reports it as an error: every opening matched, every cell reachable from an entrance and an entrance reachable from every cell (a warning past a `OneWay`), the links' rooms exist and lead back, no file in the maze's directory, the spawn and item paths exist, and a wanderer that does not call `SetWander`. The lint also counts a maze's rooms as rooms that exist, so a real room may lead into one. `tests/maze_test.py` has small fixture mazes that use every part.
 
+## What people know
+
+Without any of this, a person answers `ask NPC about X` from the topics typed into their own file (`AddTopic`). Lore adds a **shared table of subjects**: a fact is written once, with a rule for who knows it, and every person who should know it answers with it. It changes nothing for a game that has no table: a person's own topics always come first, and a question nobody has an answer for ends in the person's own shrug, as before.
+
+Knowledge is **bound to a place and to a kind of person**. Who knows a subject is decided by the person's **home** (where they live, not where they stand) and by their **groups** (what sort of person they are), with an exception for any one person either way. A person of one area need not know another area's lore; children can be left out of an answer; one particular child can know it anyway.
+
+### The answer order
+
+For `ask NPC about X` (and the question words below):
+
+1. The person's own topics (`AddTopic`), exactly as before. A match answers and stops.
+2. `Taciturn = true`: the person answers only from their own topics; the shrug.
+3. The lore subject for X: the best key across every row, matched as topics are (exact; else the longest key found in the words; else a key that contains the words, three letters or more). None: the shrug.
+4. `DoesNotKnow` names the subject (a key or the row's id): the shrug. `Knows` names it: skip to 6.
+5. Who knows: the person's home is inside a scope the row names (or its default reach), none of their groups is in `Except`, and, if the row has `Only`, one of their groups is in it. If not, but their home is inside a `Heard` scope (and the group rules allow it), the heard line is the answer. Otherwise the shrug.
+6. The asker: a row with `Asker` needs that the asker does not meet answers with its `Refuse` line, or the shrug.
+7. The answer: the line for the question word if the row has one, else `Answer`; spoken by the person; into the asker's quest journal if the row has `Quest`.
+
+Two rows with the same key: the one whose reach is the **most specific that includes the person** wins (a room, then an area, then a region, then the world; a person's `Knows` counts above all of them). The winner's groups then apply, so a narrow row's `Except` is never passed by a wider row. A hand-written row beats a generated one of the same reach.
+
+The shrug is `Name shrugs. "I can't tell you anything about that."` unless the person has `Shrug("Dunno, mister.")`, which is then spoken as their own line.
+
+### A table
+
+A table is a file under `/lore` that inherits `/std/lore_data`. It has no code, only rows. The folder is found by listing, like `/crafting`, and checked again every few seconds, so a new file needs no list; an edited file is picked up after `update`. One file per area is the convention, plus one for what everyone knows.
+
+```csharp
+// @inherit /std/lore_data
+
+/// <summary>What the people of Hubtown know.</summary>
+public class HubtownLore : LoreData
+{
+    public override void Create()
+    {
+        // Known to the people of the area of the place it is about (the default), and heard of in the rest of the region.
+        Subject("gilded pot,the pot,pot")
+            .About("/domains/hub/inn")
+            .Answer("The Gilded Pot? Best stew for a mile.")
+            .Where("North of the square, under the lamp.")
+            .Heard("region", "In Hubtown, I think. Never been.");
+
+        // Closed to children, open to anyone else in Hubtown.
+        Subject("brass door,speakeasy")
+            .Known(Area("Hubtown"))
+            .Except("child")
+            .Answer("Down the alley, behind the tannery.");
+
+        // Only thieves and guards; and only an asker who has started the quest.
+        Subject("fence,stolen goods")
+            .Known(Area("Hubtown"), Area("The Drains"))
+            .Only("thief,guard")
+            .Answer("There is a man under the bridge who does not ask where things came from.")
+            .Asker(quest: "the-bridge 1")
+            .Refuse("Never heard of any such thing.");
+
+        // Everyone in the region knows the town.
+        Subject("hubtown,the town").Known(Region("Vale")).Answer("Hubtown is the town on the river.");
+    }
+}
+```
+
+| Member of a row | Meaning |
+|---|---|
+| `Subject(keys)` | the words it answers to, comma-separated, lower-cased |
+| `.About(path)` | the room or person it is about; the area of that place is the default reach (nobody outside the area knows it unless the row says so) |
+| `.Known(scopes...)` | who knows it, by home: `Room("/path")`, `Area("Name")`, `Region("Name")`, `World()`. Several add up |
+| `.Except("a,b")`, `.Only("a,b")` | closed to these groups; open only to these groups |
+| `.Answer(line)` | the plain answer, in the speaker's voice, without quotation marks (the person's speech wraps it) |
+| `.Where(line)`, `.Who(line)`, `.What(line)`, `.How(line)` | answers to the question words; without one the plain answer is used |
+| `.Heard(scope, line)` | the vaguer answer of those who have only heard of it: scope `"region"` (the rest of the region) or `Area("Name")`; optional, and a subject without one gets a shrug outside its reach |
+| `.Asker(standing:, quest:, level:)` | what the asker must have: `quest: "id 1"` (that quest at that state or more), `level: 5`. `standing:` names a faction and is, like the ranks' `standing` line, always unmet until factions exist |
+| `.Refuse(line)` | said to an asker who does not meet the needs (default: the shrug) |
+| `.Quest(ids)` | as `AddTopic`'s: the answer and the question go in the asker's quest journal |
+| `.Secret()` | the row is about a hidden place; the lint then keeps it to an area and checks its text |
+| `.Line(id)` | a stable id for tests and `DoesNotKnow`; default: the first key |
+
+### The person
+
+Set in a person's `Create()`:
+
+| Member | Meaning |
+|---|---|
+| `Group("child")`, `Group("thief,guard")` | the groups the person is in, any number. A group is a registered word (`/secure/tags`, `GroupList`: child, guard, merchant, thief, priest, scholar, noble, stranger, drunk), so a typo is a lint error |
+| `Home(path)` | where their knowledge comes from: a room or a domain folder. Default: the area of the room they were **first placed in**; a wanderer keeps the home it started in |
+| `Knows("key or id")`, `DoesNotKnow("key or id")` | override every rule of the row, either way: the child who knows, the scholar who does not |
+| `Shrug(line)` | their own "I don't know", spoken |
+| `Role(line)` | how others describe them, for the people rows below: `Role("the blacksmith, in the smithy on the square")` |
+| `Taciturn = true` | answers only from their own topics |
+
+`QueryKnows(subject)` returns what a person would do (`answer`, `heard`, `refuse`, or empty for a shrug), for tests.
+
+### Question words
+
+`ask NPC about X` is the form taught. Also understood: `ask NPC where is X` (`where's`, `where are`, `where can I find`), `who is X` (`who's`, `who are`), `what is X` (`what's`, `what are`) and `how do I X` (`how can I`, `how to`). The person is the first word or words, as far as the question word. A person's own topics are still matched on X alone, so nothing that exists changes.
+
+### People and places for free
+
+Two subjects need no row. **Its people**: each peaceful person whose home is in an area and who has a `Role` line can be asked about by the area's people ("Garth? The blacksmith, in the smithy on the square."). **Its places**: a room with `Directions("Past the market, through the gate and on your left.")` can be asked about by its area's people by its short description, with or without "the" ("The Gilded Pot? Past the market, ..."). Without `Role` or `Directions` nothing is made. **No place is made** for a room behind a hidden exit, for a room of an area that sets `Sealed = true`, or for anything under `/wiz`; a hand-written row about such a place must be `.Secret()`.
+
+### Wizard command
+
+- `lore X` (level 1): the rows of the subject X, with their reach, groups, heard lines and needs.
+- `lore X who`: every person now in the world who would answer from lore, grouped by area, with which line (answer, heard, refuse), as you would be asked. The quickest check of "do the children know?". Their own topics are not shown.
+- `lore NPC`: one person's home, groups, exceptions, role, and which subjects they would answer.
+
+### Conventions
+
+One file per area; answers in the speaker's voice; `.Heard` lines vague; nothing a hidden place would want kept (the lint checks every row's text against the world's forbidden names unless the row is `.Secret()`). `tests/lore_test.py` has a fixture table, people in four areas of two regions, and every case above; `tests/lint_area.py` check 23 reads the tables and the people:
+
+- every group is registered; every `Area`, `Region`, `Room`, `About` and `Home` exists; every `Asker` quest is defined somewhere and every `standing` faction exists;
+- no two rows share a key with the same reach; every `Knows` and `DoesNotKnow` names a key or id of a row;
+- a row about a place behind a hidden exit or in a sealed area is an error unless `.Secret()`, and a secret row reaches no further than an area;
+- a warning for a row that no person in its areas would answer.
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:

@@ -56,6 +56,10 @@ public class Master : MudObject, IMaster
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/crafting" && path != null && !path.Contains("..")
            && (path == "/crafting" || path == "/recipes" || path.StartsWith("/crafting/") || path.StartsWith("/recipes/"));
 
+    // The lore daemon blueprint may list the tree where the tables of what people know live, and nothing else.
+    private static bool IsLoreDaemon(ObjectRef ob, string? path)
+        => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/lore" && path != null && !path.Contains("..") && (path == "/lore" || path.StartsWith("/lore/"));
+
     // The credits daemon reads the directories of the area a player stands in, to count who made its files (`credits all`); it reads names only.
     private bool IsCreditsDaemon(ObjectRef ob, string? path)
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/credits" && path != null && !path.Contains("..") && path.StartsWith("/domains/") && RestrictedCaller() == null;
@@ -94,7 +98,7 @@ public class Master : MudObject, IMaster
             case "throttle-setting": return !caller.IsClone && caller.Domain == "" && caller.ProgramPath == Throttle;
             case "save-names": return IsRoster(caller) && arg == "/players";
             case "get-dir":
-                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
+                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsLoreDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
             case "read-file": return IsPlayerBody(caller) || IsPublisher(caller);
             case "write-file":
             case "make-dir":
