@@ -274,6 +274,41 @@ public abstract class Room : MudObject
             Kind = "exit", Id = direction, Path = destination, Hints = hints, Names = hints, Difficulty = Math.Max(0, difficulty), Landmark = landmark,
             FoundLine = foundLine != "" ? foundLine : $"You find a hidden way {{cmd}}{direction}{{/}}!",
         };
+        if (!hiddenNoted) { hiddenNoted = true; CallOut(NoteHiddenWays, 0); }
+    }
+
+    // ---- What people know (docs/BUILDING.md, "What people know") ----
+
+    private const string LoreDaemon = "/secure/lore";
+    private string directions = "";
+    private bool directionsNoted, hiddenNoted;
+
+    /// <summary>
+    /// How to find this room, for the people who live nearby: "Past the market, through the gate and on your left." The room's short description then
+    /// becomes a subject its area's people can answer ("The Gilded Pot? Past the market, ..."), with no lore file needed. Nothing is made for a room
+    /// behind a hidden exit, in a sealed area (Area.Sealed) or under /wiz.
+    /// </summary>
+    protected void Directions(string line)
+    {
+        directions = line ?? "";
+        if (directions != "" && !directionsNoted) { directionsNoted = true; CallOut(NoteDirections, 0); }
+    }
+
+    public string QueryDirections() => directions;
+
+    private void NoteDirections()
+    {
+        try { LoadObject(LoreDaemon).Call("RegisterRoom", Self); }
+        catch (MudRuntimeException) { }
+    }
+
+    // A room tells the lore daemon where its hidden exits lead, so that no place is given away by what people know of the area.
+    private void NoteHiddenWays()
+    {
+        var ways = hidden.Values.Where(h => h.Kind == "exit" && !string.IsNullOrEmpty(h.Path)).Select(h => h.Path).ToList();
+        if (ways.Count == 0) return;
+        try { LoadObject(LoreDaemon).Call("NoteHiddenWays", Self, ways); }
+        catch (MudRuntimeException) { }
     }
 
     /// <summary>
@@ -502,11 +537,13 @@ public abstract class Room : MudObject
         if (areaRef is { IsAlive: true }) return areaRef;
         if (areaRef == null && areaLooked != 0 && Time() - areaLooked < 30) return null; // no area.cs: do not look again at every step
         areaLooked = Time();
-        var path = Here;
-        try { areaRef = LoadObject(path.Substring(0, path.LastIndexOf('/')) + "/area"); }
+        try { areaRef = LoadObject(AreaDirectory() + "/area"); }
         catch (MudRuntimeException) { areaRef = null; }
         return areaRef;
     }
+
+    /// <summary>The directory whose area.cs names this room's area: the room's own. A maze's rooms (/std/maze_room) take the maze file's.</summary>
+    protected virtual string AreaDirectory() => Here.Substring(0, Here.LastIndexOf('/'));
 
     public string QueryAreaName() => FindArea()?.Call<string>("QueryAreaName") ?? "";
 

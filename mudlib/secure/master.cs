@@ -15,6 +15,7 @@ public class Master : MudObject, IMaster
     private const string Publish = "/secure/publish";
     private const string PlayerProgram = "/std/player";
     private const string Roster = "/secure/roster";
+    private const string Mazes = "/secure/mazes";
 
     public ObjectRef Connect() => CloneObject("/secure/login");
 
@@ -55,6 +56,10 @@ public class Master : MudObject, IMaster
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/crafting" && path != null && !path.Contains("..")
            && (path == "/crafting" || path == "/recipes" || path.StartsWith("/crafting/") || path.StartsWith("/recipes/"));
 
+    // The lore daemon blueprint may list the tree where the tables of what people know live, and nothing else.
+    private static bool IsLoreDaemon(ObjectRef ob, string? path)
+        => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/lore" && path != null && !path.Contains("..") && (path == "/lore" || path.StartsWith("/lore/"));
+
     // The credits daemon reads the directories of the area a player stands in, to count who made its files (`credits all`); it reads names only.
     private bool IsCreditsDaemon(ObjectRef ob, string? path)
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/credits" && path != null && !path.Contains("..") && path.StartsWith("/domains/") && RestrictedCaller() == null;
@@ -93,7 +98,7 @@ public class Master : MudObject, IMaster
             case "throttle-setting": return !caller.IsClone && caller.Domain == "" && caller.ProgramPath == Throttle;
             case "save-names": return IsRoster(caller) && arg == "/players";
             case "get-dir":
-                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
+                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsLoreDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
             case "read-file": return IsPlayerBody(caller) || IsPublisher(caller);
             case "write-file":
             case "make-dir":
@@ -152,6 +157,16 @@ public class Master : MudObject, IMaster
         foreach (var ob in chain)
             if (IsPlayerBody(ob) && InWorkshop(ob)) return "wiz:" + (ob.Call<string>("QueryName") ?? "").ToLowerInvariant();
         return "";
+    }
+
+    /// <summary>
+    /// A path with no file of its own may still be a room: a cell of a maze (docs/BUILDING.md, "A maze"). The register of mazes says
+    /// which program makes it, or null for every other path, so that the load fails as it always has.
+    /// </summary>
+    public string? VirtualProgram(string path)
+    {
+        try { return LoadObject(Mazes).Call<string>("VirtualProgram", path); }
+        catch (MudRuntimeException) { return null; }
     }
 
     private static bool InWorkshop(ObjectRef body) => body.IsAlive && body.Call<bool>("QueryInWorkshop");

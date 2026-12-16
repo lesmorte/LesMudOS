@@ -90,6 +90,7 @@ Virtual methods on `MudObject` that the driver calls. Override the ones you need
 | `void NetDead()` | The object's connection dropped | This object |
 | `void OnDestruct()` | Just before this object is destructed by `Destruct` | Unchanged |
 | `void OnMoved(ObjectRef? from)` | Right after this object was moved (from its old environment, null if none), before any `Init` in its new place. Any object may also call it by name, so act on the object's real state, never on the argument. The player body uses it for the workshop checkpoint (SANDBOX.md). | Unchanged |
+| `void SetupVirtual(string path)` | Once, before `Create()`, on an object the driver made for a path with no file of its own (`IMaster.VirtualProgram`): the path it is loaded under. `protected internal`: only the driver calls it, never `Call()`. | Unchanged |
 
 Called by name on specific objects:
 
@@ -105,7 +106,7 @@ Protected methods on `MudObject`. `ob` parameters default to this object where m
 
 | Efun | Description |
 |---|---|
-| `ObjectRef LoadObject(string path)` | The blueprint for a path. Compiles and creates it if needed. Throws on compile error or if the file is abstract. |
+| `ObjectRef LoadObject(string path)` | The blueprint for a path. Compiles and creates it if needed. Throws on compile error or if the file is abstract. If there is no file and no compiled program for the path, the master is asked (`IMaster.VirtualProgram`) whether another program makes it; if not, it throws "No such file" as before. |
 | `ObjectRef CloneObject(string path)` | A new clone from the current program for the path |
 | `ObjectRef? FindObject(string name)` | A loaded object by name, or null. Does not load. |
 | `void Destruct(ObjectRef? ob = null)` | Destruct an object. Contents move to its environment, or are destroyed with it if it has none. A connection, if any, is flushed and closed. Destructing another object needs `ValidOperation("destruct")`. |
@@ -241,6 +242,7 @@ Neither efun needs the master's permission: a hash is useless without the save f
 | `string ObjectDomain(string programPath, bool isClone)` | Optional (default `""`). The `Domain` of a new object, asked before its constructor runs. For a clone the call stack is the cloner's; a blueprint is always created with an empty one. |
 | `string? MoveRefusal(ObjectRef what, ObjectRef destination, ObjectRef caller)` | Optional (default null). Asked before every move: the `MoveObject` efun (caller is the object whose code called it) and an object falling out of a destroyed container (caller is the container; refused contents are destroyed with it). Null allows; any other value refuses, and is the text of the error the efun throws. |
 | `bool ValidCall(ObjectRef target, string function)` | Optional (default true). Asked only while restricted code is on the call stack (or `ThisPlayer()` is restricted), before it reaches an unrestricted object: a `Call` (function: the method name), a typed view (`"As"`), text from a text efun (`"CatchTell"`), a verb binding (`"AddAction"`), an input capture (`"InputTo"`). False refuses: the call returns null and is logged (a few lines per execution at most). The master's own calls while it answers are not checked. |
+| `string? VirtualProgram(string path)` | Optional (default null). Asked by `LoadObject` for a path that has no file and no compiled program, and only then. A program path in answer makes the driver load one named (not clone) object of that program under the path asked for: `Name` is the path, `ProgramPath` the program's. It calls the object's `SetupVirtual(path)`, then `Create()`. Destructed, it is asked for anew at the next load. Null, or an answer that would mix sandbox space and real code (a path or a program to which `ObjectDomain` gives a domain), leaves the load to fail as it would have. The sample master asks `/secure/mazes`, which answers only for the cells of a maze (BUILDING.md, "A maze"). |
 
 Program paths have one spelling: `LoadObject`, `CloneObject` and the directives refuse a path with an empty or `.` segment (`//wiz/x`, `/./wiz/x`), which would otherwise load a file under a second program path.
 

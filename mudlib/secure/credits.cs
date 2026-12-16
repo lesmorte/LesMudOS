@@ -61,7 +61,7 @@ public class CreditsDaemon : MudObject
     {
         if (thing == null || !thing.IsAlive) return "There is nothing to credit.\n";
         var own = Fields(thing.Call<string>("QueryCredits") ?? "");
-        WalkAreas(thing.ProgramPath, out var areaName, out _, out var area);
+        WalkAreas(thing.IsClone ? thing.ProgramPath : thing.Name, out var areaName, out _, out var area); // a virtual room walks up from its own path
         var world = WorldCredits();
         var name = thing.Call<string>("Short") ?? thing.ProgramPath;
         var text = "Credits for " + name + ":\n";

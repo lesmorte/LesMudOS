@@ -26,6 +26,11 @@ public abstract class Area : MudObject
 
     public int QueryBandHigh() => BandHigh;
 
+    /// <summary>A sealed area's rooms are never given away by what people know: no place is generated for them (docs/BUILDING.md, "What people know").</summary>
+    protected bool Sealed;
+
+    public bool QuerySealed() => Sealed;
+
     public string QueryAreaName() => AreaName;
 
     public string QueryRegionName() => RegionName;
