@@ -241,7 +241,7 @@ public abstract class Room : MudObject
         doors[direction] = new DoorInfo
         {
             Name = string.IsNullOrWhiteSpace(name) ? "door" : name.Trim().ToLowerInvariant(), StartClosed = closed, KeyId = keyId ?? "", ClosesOnReset = closesOnReset,
-            Description = description ?? "", Partner = partner, Key = string.CompareOrdinal(Self.ProgramPath, partner) <= 0 ? Self.ProgramPath + "|" + partner : partner + "|" + Self.ProgramPath,
+            Description = description ?? "", Partner = partner, Key = string.CompareOrdinal(Here, partner) <= 0 ? Here + "|" + partner : partner + "|" + Here,
         };
         ArmReset();
     }
@@ -423,6 +423,13 @@ public abstract class Room : MudObject
     /// <summary>Has this character found the hidden exit in this direction?</summary>
     public bool QueryExitFoundBy(ObjectRef who, string direction) => hidden.ContainsKey(direction) && Found(who, direction);
 
+    /// <summary>
+    /// The path this room is known by: its object's name. For a room made from its own file the name and the program's path are the same;
+    /// a room made by the master for a path with no file of its own (a virtual room, such as a maze's cell) is named by that path while its
+    /// program is another file's. A clone keeps its program's path, as before. The area, door keys and the Chronicle's places use this.
+    /// </summary>
+    private string Here => Self.IsClone ? Self.ProgramPath : Self.Name;
+
     private bool Found(ObjectRef who, string direction) => who.IsAlive && who.Call<bool>("QueryFoundExit", Self.Name, direction);
 
     private bool FoundThing(ObjectRef who, string id) => who.IsAlive && who.Call<bool>("QueryFound", Self.Name, "#" + id);
@@ -495,7 +502,7 @@ public abstract class Room : MudObject
         if (areaRef is { IsAlive: true }) return areaRef;
         if (areaRef == null && areaLooked != 0 && Time() - areaLooked < 30) return null; // no area.cs: do not look again at every step
         areaLooked = Time();
-        var path = Self.ProgramPath;
+        var path = Here;
         try { areaRef = LoadObject(path.Substring(0, path.LastIndexOf('/')) + "/area"); }
         catch (MudRuntimeException) { areaRef = null; }
         return areaRef;
@@ -1212,7 +1219,7 @@ public abstract class Room : MudObject
     /// <summary>Tell the room on the other side of a door what has happened to it.</summary>
     private void TellPartner(DoorInfo door, string what)
     {
-        try { LoadObject(door.Partner).Call("DoorHeard", Self.ProgramPath, what); }
+        try { LoadObject(door.Partner).Call("DoorHeard", Here, what); }
         catch (MudRuntimeException) { }
     }
 
@@ -1223,7 +1230,7 @@ public abstract class Room : MudObject
     public void DoorHeard(string fromPath, string what)
     {
         var caller = PreviousObject();
-        if (caller == null || caller.IsClone || caller.ProgramPath != fromPath || what is not ("swings open" or "is pushed shut" or "swings shut")) return;
+        if (caller == null || caller.IsClone || caller.Name != fromPath || what is not ("swings open" or "is pushed shut" or "swings shut")) return;
         foreach (var (direction, door) in doors)
             if (door.Partner == fromPath) TellRoom(Self, $"The {door.Name} {DoorWhere(direction)} {what}.\n");
     }
