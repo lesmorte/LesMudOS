@@ -289,6 +289,7 @@ public class Player : Adventurer
         AddAction("save", CmdSave);
         AddAction("quit", CmdQuit);
         AddAction("help", CmdHelp);
+        BindPicker();
         AddAction("charset", CmdCharset);
         AddAction("ascii", CmdCharset);
         AddAction("ansi", CmdAnsi);
@@ -559,8 +560,26 @@ public class Player : Adventurer
         return true;
     }
 
+    // ---- The picker (docs/BUILDING.md, "Offering a choice") ----
+
+    /// <summary>
+    /// The words a list takes: the numbers 0 to 99 (bound at login, before any room or item adds its own, so that a verb of theirs with the same word is tried first), cancel
+    /// and choices. Each answers false when no list is open, so that the line is then what it always was. "help N" is taken in CmdHelp.
+    /// </summary>
+    private void BindPicker()
+    {
+        for (var n = 0; n <= 99; n++)
+        {
+            var number = n;
+            AddAction(number.ToString(), a => a.Trim() == "" && LoadObject("/secure/picker").Call<bool>("Number", Self, number));
+        }
+        AddAction("cancel", a => a.Trim() == "" && LoadObject("/secure/picker").Call<bool>("Cancel", Self));
+        AddAction("choices", a => LoadObject("/secure/picker").Call<bool>("Choices", Self));
+    }
+
     private bool CmdHelp(string args)
     {
+        if (LoadObject("/secure/picker").Call<bool>("Help", Self, args)) return true; // "help 2" with a list open
         if (args.Trim().ToLowerInvariant() is "home" or "workroom" && IsWizard(LevelFiles))
         {
             Write($"Home: {{cmd}}home{{/}} takes you to your workroom, {Esc(WorkroomPath)}.cs, a room of your own in your workshop: nothing done there is saved,\n" +
