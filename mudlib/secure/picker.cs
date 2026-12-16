@@ -336,7 +336,7 @@ public class PickerDaemon : MudObject
 
     /// <summary>
     /// Register a choice this character has waiting, under an id of the caller's own. function is a public function of the calling object, run as
-    /// function(player) when "choices" asks for it: it opens the list again (Open) and returns true, or returns false when the choice is no longer
+    /// function(player, id) when "choices" asks for it: it opens the list again (Open) and returns true, or returns false when the choice is no longer
     /// waiting, which forgets it. Registering the same id again replaces it. Only trusted code (see Open) may.
     /// </summary>
     public bool Register(ObjectRef player, string id, string function)
@@ -376,7 +376,7 @@ public class PickerDaemon : MudObject
             {
                 if (!w.Provider.IsAlive) { list.Remove(w); continue; }
                 bool answer;
-                try { answer = w.Provider.Call(w.Function, player) is true; }
+                try { answer = w.Provider.Call(w.Function, player, w.Id) is true; }
                 catch (MudRuntimeException) { answer = false; }
                 if (answer && open.TryGetValue(player, out var now) && now.Opener == w.Provider)
                 {

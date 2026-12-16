@@ -200,6 +200,7 @@ python3 tests/takeover_test.py         logging in again as a character who is on
 python3 tests/comm_test.py             say, tell, shout, channels;  who_test.py  who and visibility
 python3 tests/ansi_test.py             colour and command highlighting
 python3 tests/control_test.py          the control rule and saving throws;  effects_test.py  binding effects
+python3 tests/picker_test.py           the picker: numbered lists for shops and trainers, confirmation, client data, trust
 python3 tests/maze_test.py             mazes: rooms made from a maze file's grid, with no file of their own, and the lint's maze checks
 ```
 
