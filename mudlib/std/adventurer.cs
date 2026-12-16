@@ -1602,7 +1602,7 @@ public abstract class Adventurer : QuestJournal
     /// <summary>True while this body has lost its connection and is still in the world.</summary>
     protected bool linkDead;
 
-    public bool QueryLinkDead() => linkDead;
+    public override bool QueryLinkDead() => linkDead;
 
     protected virtual void LinkDeadDied() { }
 

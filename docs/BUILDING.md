@@ -1263,6 +1263,25 @@ Three more things a skill's data can say (docs/CLASS_SYSTEM.md section 14):
 - **A preparation that a blow spoils:** set `Spoilable = true`. Being hit while the action is in its Preparation cancels it and gives nothing back (Stagger gives half back); half the Recovery is still paid. Only the creature that struck the blow can cause it (`Living.SpoilPreparation(attacker)` checks `PreviousObject()`).
 - A skill may demand a bow (`WeaponCategories.Add("bow")`) and refuse in `Check` (return the text; nothing is spent and no fight begins).
 
+**A reaction** is a skill used off the combat clock: `Reaction = true` in the skill's `Create()`.
+
+```
+// Path: /skills/jab.cs (a fixture of tests/reaction_test.py, shortened)
+        Title = "Jab"; Command = "jab"; Target = "enemy";
+        IsAttack = true; Reaction = true;      // a blow, with the ordinary hit roll, off the clock
+        EnduranceCost = 15;                    // paid when it is used
+        Effect("wait", 20);                    // its own wait: required
+    public override void OnHit(ObjectRef user, ObjectRef target, int damage) => target.Call("Stagger", 2.0, user);
+```
+
+- It may be used while its user is ready or recovering. Used while the user is preparing another action it is refused ("You are in the middle of your heave.") and nothing is paid. A character who is resting gets up, as for any skill; a body whose connection has dropped cannot use one.
+- It resolves at once: no Preparation, and it does not move the user's Ready Time, touch the action being prepared or replace a queued one.
+- It needs a `wait` of its own (the lint, check 24, reports a reaction with none as an error; a `Preparation` on it is a warning, since it is not used).
+- One lock is shared by all of a creature's reactions: after any reaction no other may be used for `Living.ReactionGap` seconds (3), so one trigger cannot fire them all. The reaction just used is held by its own wait as well.
+- With `IsAttack` it makes the normal hit roll (dodge, block, critical), deals damage, calls `OnHit` or `OnMiss` and starts a fight if there is none, exactly as an attack skill on the clock does, but it does not use up the user's action. Any other reaction does its work in `Resolve`.
+- A creature uses one on the same terms: from its own code, `UseSkill(LoadObject("/skills/jab"), target)` (a protected method of the creature, so no other object can call it) returns the refusal text or null. The engine gives no creature a reaction.
+- `skills` shows it as `[reaction; 15 Endurance; every 20 s]`.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
