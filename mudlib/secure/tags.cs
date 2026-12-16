@@ -39,6 +39,11 @@ public class TagRegistry : MudObject
 
     private static void Only(string carrier, string family, string tags) => OnlyTable[carrier + " " + family] = tags.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
+    private static readonly HashSet<string> GroupWords = new();
+
+    /// <summary>The words a person (a creature that talks) may be grouped by, for what people know (docs/BUILDING.md, "What people know"). One line, so the lint can read it.</summary>
+    private static void GroupList(string words) { foreach (var w in words.Split(' ', StringSplitOptions.RemoveEmptyEntries)) GroupWords.Add(w); }
+
     private static readonly bool Built = Build();
 
     private static bool Build()
@@ -62,6 +67,7 @@ public class TagRegistry : MudObject
         Implied("touch",  "melee", "blunt");     Implied("spit",  "ranged", "blunt");    Implied("thorns", "ranged", "piercing");
         Implied("sling",  "ranged", "blunt");
         Ladder("melee", "blunt");  Ladder("melee", "slashing");  Ladder("melee", "piercing");  Ladder("ranged", "piercing");
+        GroupList("child guard merchant thief priest scholar noble stranger drunk");
         return true;
     }
 
@@ -91,6 +97,12 @@ public class TagRegistry : MudObject
 
     /// <summary>The tags of a family, in registry order (empty for an unknown family or for the affinity forms).</summary>
     public List<string> QueryTagsOf(string family) => Named(family)?.Tags.ToList() ?? new List<string>();
+
+    /// <summary>The registered group words (for what people know), sorted.</summary>
+    public List<string> QueryGroups() => GroupWords.OrderBy(w => w, StringComparer.Ordinal).ToList();
+
+    /// <summary>Is this word a registered group?</summary>
+    public bool QueryIsGroup(string word) => GroupWords.Contains(word ?? "");
 
     /// <summary>The family a tag belongs to, or "" if it is not registered.</summary>
     public string QueryFamilyOf(string tag) => FamilyFor(tag)?.Name ?? "";
