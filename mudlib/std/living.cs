@@ -1492,6 +1492,25 @@ public abstract class Living : Thing
         return (parts[0], parts.Length > 1 ? parts[1] : parts[0] + "s", parts.Length > 2 ? parts[2] : "");
     }
 
+    /// <summary>
+    /// The skill's own wording for this blow (/std/skill BlowWords), as the three views of the sentence (attacker after "You", target after the
+    /// attacker's name, room after it), or null: the action has no skill, the skill gives none, or it does not give one for this rung.
+    /// </summary>
+    private string[]? SkillBlowWords(CombatAction action, int tier, string theirs, string possessive)
+    {
+        if (action.Skill == null || !action.Skill.IsAlive) return null;
+        var lines = action.Skill.Call<List<string>>("QueryBlowWords");
+        if (lines == null || lines.Count == 0) return null;
+        var views = (lines.Count == 4 ? lines[Math.Clamp(tier, 0, 3)] : lines[0]).Split('|');
+        if (views.Length != 3) return null;
+        return new[]
+        {
+            views[0].Replace("{target}", theirs).Replace("{their}", possessive),
+            views[1].Replace("{target}", "you").Replace("{their}", possessive),
+            views[2].Replace("{target}", theirs).Replace("{their}", possessive),
+        };
+    }
+
     private void Attack(ObjectRef target, CombatAction action)
     {
         var room = Environment();
@@ -1562,9 +1581,18 @@ public abstract class Living : Thing
         var mine = DamageNote(applied, true);
         var theirNote = target.Call<string>("DamageNote", applied, false) ?? "";
         var (youWord, themWord, how) = BlowWords(action, tier);
-        Tell($"You {youWord} {theirs}{how}." + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
-        TellObject(target, $"{label} {themWord} you{how}." + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
-        TellRoom(room, $"{label} {themWord} {theirs}{how}." + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
+        var youSays = $"You {youWord} {theirs}{how}.";
+        var targetSays = $"{label} {themWord} you{how}.";
+        var roomSays = $"{label} {themWord} {theirs}{how}.";
+        if (SkillBlowWords(action, tier, theirs, dark ? "its" : QueryPossessive()) is { } own)
+        {
+            youSays = $"You {own[0]}.";
+            targetSays = $"{label} {own[1]}.";
+            roomSays = $"{label} {own[2]}.";
+        }
+        Tell(youSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
+        TellObject(target, targetSays + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
+        TellRoom(room, roomSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
         if (capped) Tell($"The shot is true, but {theirs} twists away at the last moment and takes only part of it.\n");
         target.Call("FinishDamage", Self);
         if (target.IsAlive && !target.Call<bool>("IsDead")) target.Call("SpoilPreparation", Self); // a shot being aimed at this moment is spoiled

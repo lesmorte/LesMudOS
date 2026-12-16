@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Reactions: skills used off the combat clock (/std/skill Reaction = true; docs/BUILDING.md, "A reaction"; lint check 24).
+"""Reactions: skills used off the combat clock (/std/skill Reaction = true; docs/BUILDING.md, "A reaction"; lint check 24), and, as these skills are
+the suite's attack skills, a skill's own blow wording (/std/skill BlowWords; "A skill's own blow words"; lint check 25).
 
 Starts the driver on a temporary copy of the mudlib with fixtures of its own (a calling with three reactions and an ordinary skill with a
 wind-up, a brute with a long wind-up, a creature that is given reactions, a probe for the level 10 wizard, and a sandbox object of a level 1 wizard).
@@ -8,6 +9,8 @@ the one lock between two different reactions (ReactionGap) and its end; a reacti
 that is still taken afterwards; a reaction that staggers a creature inside its wind-up; a creature's own reaction on the same terms (used while
 ready, the lock, refused in its own wind-up); a wizard's sandbox object that cannot trigger one for a player; and the lint's refusal of a reaction
 with no wait.
+The blow words: an attack skill with its own wording is read in place of the weapon's ladder by the attacker, the target and the room, for every rung
+or for one, with the verbose damage note still on it; a skill that sets nothing keeps the weapon's words; the lint's check of the lines.
 
 Usage (from the repository root, after `dotnet build`):
     LESMUDOS_TEST_PORT=4872 python3 tests/reaction_test.py
@@ -32,7 +35,7 @@ D = "/domains/rxtest/"
 
 CLASS = h.NOVICE_CLASS.replace("NoviceClass", "RxFighterClass").replace('ClassName = "Novice"', 'ClassName = "Fighter"').replace(
     'Title = "Novice"', 'Title = "Fighter"').replace('SortOrder = 99', 'SortOrder = 98').replace(
-    'Traits.Add("novice_fists");', 'Traits.Add("novice_fists"); Skills.Add("rx_jab"); Skills.Add("rx_ward"); Skills.Add("rx_nudge"); Skills.Add("rx_heave");')
+    'Traits.Add("novice_fists");', 'Traits.Add("novice_fists"); Skills.Add("rx_jab"); Skills.Add("rx_ward"); Skills.Add("rx_nudge"); Skills.Add("rx_heave"); Skills.Add("rx_slam"); Skills.Add("rx_plain");')
 
 
 def skill(cls, title, command, body, extra=""):
@@ -51,7 +54,8 @@ public class {cls} : Skill
 # The stagger does not depend on the roll (a miss and a dodge stagger too), so that the test is not left to chance.
 JAB = skill("RxJabSkill", "Jab", "jab", '''        Summary = "A quick jab that throws the target off balance.";
         EnduranceCost = 15; IsAttack = true; Reaction = true; Target = "enemy"; DamageFactor = 0.5; ToHitBonus = 20;
-        Effect("wait", 20);''', '''    public override void OnHit(ObjectRef user, ObjectRef target, int damage) => target.Call("Stagger", 2.0, user);
+        Effect("wait", 20);
+        BlowWords.Add("jab your knuckles into {target}|jabs {their} knuckles into you|jabs {their} knuckles into {target}");''', '''    public override void OnHit(ObjectRef user, ObjectRef target, int damage) => target.Call("Stagger", 2.0, user);
     public override void OnMiss(ObjectRef user, ObjectRef target) => target.Call("Stagger", 2.0, user);
 ''')
 WARD = skill("RxWardSkill", "Ward", "ward", '''        Summary = "A ward against the next blow.";
@@ -64,7 +68,18 @@ NUDGE = skill("RxNudgeSkill", "Nudge", "nudge", '''        Summary = "A nudge.";
 ''')
 HEAVE = skill("RxHeaveSkill", "Heave", "heave", '''        Summary = "A slow heave.";
         EnduranceCost = 5; IsAttack = true; Target = "enemy"; Preparation = 2.0; Recovery = 1.0; WindUp = "braces to heave";''')
+# An ordinary attack skill with a line for each rung (rung 0 is a blow under 10% of the target's maximum Vitality, rung 3 one of 40% or more).
+SLAM = skill("RxSlamSkill", "Slam", "slam", '''        Summary = "A slam.";
+        EnduranceCost = 5; IsAttack = true; Target = "enemy"; Recovery = 0.5; ToHitBonus = 30;
+        BlowWords.Add("tap your shield on {target}|taps {their} shield on you|taps {their} shield on {target}");
+        BlowWords.Add("bump your shield into {target}|bumps {their} shield into you|bumps {their} shield into {target}");
+        BlowWords.Add("slam your shield into {target}|slams {their} shield into you|slams {their} shield into {target}");
+        BlowWords.Add("flatten {target} with your shield|flattens you with {their} shield|flattens {target} with {their} shield");''')
+# Neither a wording nor a weapon change: the ordinary attack skill that sets no words.
+PLAIN = skill("RxPlainSkill", "Plain", "plain", '''        Summary = "A plain attack skill."; EnduranceCost = 5; IsAttack = true; Target = "enemy"; Recovery = 0.5; ToHitBonus = 30;''')
 # For the lint: a reaction with no wait, and one that has it.
+BADWORDS = skill("RxBadWordsSkill", "Bad", "bad", '''        Summary = "Two lines and a line without views."; IsAttack = true; Target = "enemy";
+        BlowWords.Add("one view only"); BlowWords.Add("a|b|c");''')
 NOWAIT = skill("RxNoWaitSkill", "Oops", "oops", '''        Summary = "No wait."; FocusCost = 5; Reaction = true; Target = "none";''')
 
 
@@ -87,7 +102,20 @@ SMASH = '''        AddCombatAction("smash", "Smash", preparation: 3.0, recovery:
 # The reactor's wind-up is short (2 s) and its recovery long (5 s), so that it is in each state for a while.
 QUICK = '''        AddCombatAction("smash", "Smash", preparation: 1.0, recovery: 1.5, windUp: "raises a club");'''
 BRUTE = monster("RxBrute", "brute", actions=SMASH)
-REACTOR = monster("RxReactor", "reactor", actions=QUICK, body='''
+TINY = monster("RxTiny", "tiny", actions=SMASH).replace("MaxVitality = 500", "MaxVitality = 4")
+SWORD = """// @inherit /std/weapon
+public class RxSword : Weapon
+{
+    public override void Create()
+    {
+        Name = "Test Sword"; Ids.Add("sword"); ShortDesc = "a test sword"; LongDesc = "A sword made for the reaction test.";
+        DamageMin = 3; DamageMax = 4; ReactionMod = 0.5; Recovery = 1.0; Category = "sword";
+        Tags.Add("melee"); Tags.Add("slashing"); Tags.Add("sword"); Tags.Add("iron");
+        Value = 10;
+    }
+}
+"""
+REACTOR = monster("RxReactor", "reactor", actions=QUICK, extra="ToHit = 60;", body='''
     /// <summary>The creature uses one of the reaction skills on the first player here, through its own UseSkill.</summary>
     public string TestReact(string args)
     {
@@ -193,10 +221,10 @@ def main():
     h.set_world(mudlib, StartRoom=D + "hall", RespawnRoom=D + "hall", VoidExit=D + "hall")
     h.write(mudlib, "/skills/novice_fists", h.NOVICE_FISTS)
     h.write(mudlib, "/classes/rxfighter", CLASS)
-    for name, src in (("rx_jab", JAB), ("rx_ward", WARD), ("rx_nudge", NUDGE), ("rx_heave", HEAVE)):
+    for name, src in (("rx_jab", JAB), ("rx_ward", WARD), ("rx_nudge", NUDGE), ("rx_heave", HEAVE), ("rx_slam", SLAM), ("rx_plain", PLAIN)):
         h.write(mudlib, "/skills/" + name, src)
     os.makedirs(os.path.join(mudlib, "domains", "rxtest"), exist_ok=True)
-    for name, src in (("hall", HALL), ("brute", BRUTE), ("reactor", REACTOR), ("probe", PROBE)):
+    for name, src in (("hall", HALL), ("brute", BRUTE), ("tiny", TINY), ("sword", SWORD), ("reactor", REACTOR), ("probe", PROBE)):
         h.write(mudlib, D + name, src)
     os.makedirs(os.path.join(mudlib, "wiz", "wren"), exist_ok=True)
     h.write(mudlib, "/wiz/wren/prank", PRANK)
@@ -212,6 +240,13 @@ def main():
     check("lint: a reaction with no wait is an error", out, "ERROR /skills/rx_nowait", "no wait")
     check("lint: and the exit status is 1", str(status), "1")
     check("lint: the good reactions are not named", out, absent=("rx_jab", "rx_ward"))
+    check("lint: the blow words of the good skills pass (check 25)", out, absent=("BlowWords", "rx_slam"))
+    bad2 = os.path.join(work, "bad2")
+    shutil.copytree(mudlib, bad2)
+    h.write(bad2, "/skills/rx_badwords", BADWORDS)
+    status, out = lint_of(bad2)
+    check("lint: two lines is an error", out, "ERROR /skills/rx_badwords", "BlowWords has 2 lines")
+    check("lint: and a line without three views is an error", out, 'does not have three views')
 
     proc, log = t.start_driver(work, mudlib)
     clients = []
@@ -337,6 +372,58 @@ def main():
         check("creature: Bert reads the blow (it strikes him, as any attack skill)", bert_out, "A reactor", "you")
         chief.command("slay reactor")
         t.quiet(bert, 1.0)
+
+        # ================================================================ a skill's own blow words
+        chief.command("clone " + D + "sword")
+        chief.command("drop sword")
+        chief.command("slay reactor")
+        t.quiet(bert, 1.0)
+        bert.command("verbose on")
+        t.quiet(bert, 0.3)
+        got = bert.command("get sword")
+        check("words: Bert picks up the sword", got, "sword")
+        check("words: and wields it", bert.command("wield sword"), "sword")
+        def opener(command, path, name, marker):
+            """The attack skill as the blow that opens a fight (the user is ready, so it is used at once); a roll of 1 misses, so up to three tries."""
+            seen = room = ""
+            for _ in range(3):
+                chief.command("slay brute")
+                chief.command("slay tiny")
+                t.quiet(bert, 8.0)
+                t.drain(chief, 0.3)
+                t.drain(bert, 0.3)
+                chief.command("clone " + path)
+                seen = bert.command(f"{command} {name}") + t.quiet(bert, 0.5)
+                room = t.quiet(chief, 0.6)
+                if marker in seen:
+                    break
+            return seen, room
+
+        seen, room = opener("plain", D + "brute", "brute", "You nick a brute.")
+        check("words: a skill that sets nothing keeps the weapon's own words (the sword's ladder)", seen, "You nick a brute.", absent=("shield",))
+        check("words: and the room reads the weapon's ladder too", room, "Bert nicks a brute.")
+        seen, room = opener("slam", D + "brute", "brute", "shield")
+        check("words: the attacker reads the skill's wording, for the first rung, with a sword in hand", seen, "You tap your shield on a brute.", absent=("You nick",))
+        check("words: and the verbose damage note is still on that sentence", "yes" if re.search(r"tap your shield on a brute[.] [(][+]\d+ damage[)]", seen) else seen[-300:], "yes")
+        check("words: the room reads the third view, with the attacker's possessive (their, for a player)", room, "Bert taps their shield on a brute.", absent=("You tap", "nicks"))
+        seen, room = opener("slam", D + "tiny", "tiny", "flatten")
+        check("words: a big share of a small creature's Vitality is the last rung", seen, "You flatten a tiny with your shield.", absent=("You tap", "You bump"))
+        check("words: and the room reads that rung's third view", room, "Bert flattens a tiny with their shield.")
+        chief.command("slay brute")
+        chief.command("slay tiny")
+        t.quiet(bert, 1.0)
+        # the target's own view: a creature uses a skill with wording against a player (a miss is rolled for: up to three tries)
+        for attempt in range(3):
+            chief.command("clone " + D + "reactor")
+            t.drain(bert, 0.3)
+            bert.command("kill reactor")
+            chief.command("rxreact rx_jab bert")
+            bert_out = t.quiet(bert, 0.8)
+            chief.command("slay reactor")
+            t.quiet(bert, 0.5)
+            if "knuckles" in bert_out:
+                break
+        check("words: the target reads the second view, with 'you'", bert_out, "A reactor jabs its knuckles into you.")
 
         # ================================================================ a wizard's sandbox object
         wren = bring("wren")

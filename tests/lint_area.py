@@ -1444,6 +1444,25 @@ def lint_reactions(lib, everything, report):
                     report(p, 24, WARN, "a reaction resolves at once: its Preparation is not used")
 
 
+def lint_blow_words(lib, everything, report):
+    """Check 25: a skill's own blow wording (BlowWords.Add) is one line for every rung or four lines, and each line has the three views: you|target|room."""
+    for p in everything:
+        if not (p.startswith("/skills/") or p.startswith("/domains/") or p.startswith("/classes/")):
+            continue
+        toks = lib.source(p).toks
+        lines = []
+        for k in range(len(toks)):
+            if is_id(toks[k], "BlowWords") and is_op(at(toks, k + 1), ".") and is_id(at(toks, k + 2), "Add") and is_op(at(toks, k + 3), "(") and is_str(at(toks, k + 4)):
+                lines.append(toks[k + 4][1].raw)
+        if not lines:
+            continue
+        if len(lines) not in (1, 4):
+            report(p, 25, ERROR, f"BlowWords has {len(lines)} lines: give one for every rung or four, one per rung")
+        for line in lines:
+            if line.count("|") != 2:
+                report(p, 25, ERROR, f'BlowWords line "{line[:50]}" does not have three views: "you view|target view|room view"')
+
+
 def run(root, flt, extra=()):
     """Lint the mudlib at root. extra: more checks, each called as check(lib, everything, report) after the engine's own (a game's lint adds
     its own this way)."""
@@ -1632,6 +1651,7 @@ def run(root, flt, extra=()):
     lint_mazes(lib, [p for p in everything if in_scope(p)], report)
     lint_lore(lib, everything, report)
     lint_reactions(lib, everything, report)
+    lint_blow_words(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)

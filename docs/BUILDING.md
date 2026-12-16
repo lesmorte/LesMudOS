@@ -1282,6 +1282,15 @@ Three more things a skill's data can say (docs/CLASS_SYSTEM.md section 14):
 - A creature uses one on the same terms: from its own code, `UseSkill(LoadObject("/skills/jab"), target)` (a protected method of the creature, so no other object can call it) returns the refusal text or null. The engine gives no creature a reaction.
 - `skills` shows it as `[reaction; 15 Endurance; every 20 s]`.
 
+**A skill's own blow words.** An attack skill may say how its blow reads instead of the weapon's words (`/secure/blows`): `BlowWords.Add(...)` in `Create()`. One line serves every rung; four lines give one per rung (a blow under 10%, under 25%, under 40% and 40% or more of the target's maximum Vitality). Each line is the three views of the sentence, separated by `|`, each without its subject or its full stop: what the attacker reads after "You", what the target reads after the attacker's name, and what the room reads after it. `{target}` is the target's name (it is "you" in the target's own view) and `{their}` the attacker's possessive.
+
+```
+        BlowWords.Add("slam your shield into {target}|slams {their} shield into you|slams {their} shield into {target}");
+        // "You slam your shield into a goblin."   "A warrior slams their shield into you."   "A warrior slams their shield into a goblin."
+```
+
+The sentence is built as the ladder's is, so a critical hit, a block and the verbose damage note attach to it as ever. A skill that sets nothing, or sets a number of lines other than one or four, keeps the weapon's words. The lint (check 25) reports a count other than one or four and a line without three views. `tests/reaction_test.py` has a skill with one line and a skill with four.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
