@@ -68,6 +68,32 @@ public class World : MudObject
     protected string WorkroomTemplate = DefaultWorkroomTemplate;
     private const string DefaultWorkroomTemplate = "/std/workroom_template.txt";
 
+    // ---- Levels (docs/GAMES.md, "A world's own levels") ----
+
+    /// <summary>Experience in all to reach levels 2 to 10 (nine numbers, rising), for a world that sets its own. Empty: the engine's table. Past level 10 the engine's power law through the level 10 number stays.</summary>
+    protected int[] XpTable = new int[0];
+    /// <summary>The version of XpTable. A character saves the version their experience was last reckoned under; when the world's is higher and PreviousXpTable is given, their experience is rescaled once at login.</summary>
+    protected int XpTableVersion = 1;
+    /// <summary>The table that XpTable replaced (nine numbers), used only for the one rescale. Empty: nobody is rescaled.</summary>
+    protected int[] PreviousXpTable = new int[0];
+    /// <summary>What a rescaled character is told, once.</summary>
+    protected string XpRescaleText = "The reckoning of experience has changed; you stand where you stood.\n";
+    /// <summary>What reaching a level does to Vitality: "full" (the maximum) or "next_half" (half the new maximum rounded up if below it, else the maximum). Once an award.</summary>
+    protected string LevelHeal = "full";
+
+    private static int[] ValidTable(int[] table)
+    {
+        if (table == null || table.Length != 9 || table[0] <= 0) return new int[0];
+        for (var i = 1; i < 9; i++) if (table[i] <= table[i - 1]) return new int[0];
+        return (int[])table.Clone();
+    }
+
+    public int[] QueryXpTable() => ValidTable(XpTable);
+    public int QueryXpTableVersion() => Math.Max(1, XpTableVersion);
+    public int[] QueryPreviousXpTable() => ValidTable(PreviousXpTable);
+    public string QueryXpRescaleText() => XpRescaleText.EndsWith("\n") ? XpRescaleText : XpRescaleText + "\n";
+    public string QueryLevelHeal() => LevelHeal == "next_half" ? "next_half" : "full";
+
     public string QueryGameName() => GameName;
     public string QueryWorldName() => WorldName;
     public string QueryStartRoom() => StartRoom;

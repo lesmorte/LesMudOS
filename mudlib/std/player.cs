@@ -337,6 +337,7 @@ public class Player : Adventurer
         EnsureHome(); // a wizard whose home is missing gets it back
         EnterWorld(StartRoom);
         ClaimLostProperty();
+        ReckonExperience();
         LoadObject(Roster).Call("Note");
         SayToSeers($"{Name} enters the game.\n");
         if (invisible) Write("{yellow}You are invisible.{/} Type {cmd}vis{/} to be seen.\n");
