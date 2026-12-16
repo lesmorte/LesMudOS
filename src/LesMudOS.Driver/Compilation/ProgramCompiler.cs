@@ -107,6 +107,13 @@ internal sealed partial class ProgramCompiler
         return _current.TryGetValue(path, out var program) ? program : Compile(path);
     }
 
+    /// <summary>Is there a file for the path, or a program compiled from one (which a load would use whether or not the file is still there)?</summary>
+    public bool HasSource(string path)
+    {
+        path = NormalizePath(path);
+        return _current.ContainsKey(path) || File.Exists(SourceFile(path));
+    }
+
     /// <summary>Is there a current program for the path, compiled from the file as it is now?</summary>
     public bool IsCurrent(string path)
     {

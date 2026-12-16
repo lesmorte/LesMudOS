@@ -502,11 +502,13 @@ public abstract class Room : MudObject
         if (areaRef is { IsAlive: true }) return areaRef;
         if (areaRef == null && areaLooked != 0 && Time() - areaLooked < 30) return null; // no area.cs: do not look again at every step
         areaLooked = Time();
-        var path = Here;
-        try { areaRef = LoadObject(path.Substring(0, path.LastIndexOf('/')) + "/area"); }
+        try { areaRef = LoadObject(AreaDirectory() + "/area"); }
         catch (MudRuntimeException) { areaRef = null; }
         return areaRef;
     }
+
+    /// <summary>The directory whose area.cs names this room's area: the room's own. A maze's rooms (/std/maze_room) take the maze file's.</summary>
+    protected virtual string AreaDirectory() => Here.Substring(0, Here.LastIndexOf('/'));
 
     public string QueryAreaName() => FindArea()?.Call<string>("QueryAreaName") ?? "";
 

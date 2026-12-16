@@ -1049,6 +1049,56 @@ public class ParlourHighCard : CardTable
 | The test hook | `TestHook(what, arg)`, only for a level 10 wizard's command (no sandbox code on the stack): `seed N`, `grace MS`, `clock PERCENT` (every delay of the clock scaled), `panel GAP BUDGET`, `seats` (`seated|waiting|watching`), `clockleft`, `reset`; anything else goes to the game's `GameHook(what, arg)`, and `reset` also calls `GameReset()`. |
 | A house player | `HouseKey` (and `HouseName`) for a seat that is no person: it is sent nothing, never taken out, and named by `Nm(key)` as the house. |
 
+## A maze
+
+A maze is one file that holds the whole maze as data; its rooms are made from it and have no files of their own. A maze at `/domains/x/warren.cs` (it inherits `/std/maze`) has its rooms at `/domains/x/warren/r1c1`, `/domains/x/warren/r2c3` and so on: the directory named after the maze file, beside it, which holds **no files** (a file there would stand in for a room; the lint reports one). When something asks for such a path, the driver finds no file and asks the master, which asks the register of mazes (`/secure/mazes`); the answer is a room of `/std/maze_room`, named by the path. So a maze's room is an ordinary loaded room: exits, `goto`, a player who quits in it and comes back, spawns, generators and wanderers, the area and the Chronicle all work with its path. Only files under `/domains` can be mazes (never a wizard's home).
+
+```csharp
+// @inherit /std/maze
+using LesMudOS.Mudlib;
+
+public class Warren : Maze
+{
+    protected override void Define()
+    {
+        Name("The Warren");                       // for wizards and the lint
+        Level(
+            "14,10,12",                           // one string a row, top (north) to bottom; numbers separated by commas
+            "5,0,5",
+            "3,42,9");
+        Entrance(cell: "r1c1", dir: "west", room: "/domains/x/burrow");   // r1c1's west (8) leads out to a real room ...
+        Exit(cell: "r3c2", dir: "down", room: "/domains/x/den");          // ... which must have its own exit back to the cell
+        Light(1);                                 // a maze is dark unless it says otherwise; Dark() says it again
+        Shape("corridor", "A tunnel", "The tunnel runs on, close and low.", "The tunnel runs between rough walls.");
+        Shape("+down", "", "A shaft drops away into the dark.");
+        Detail("walls,wall", "Packed earth, scored by claws.");
+        Smell("Damp earth."); Sound("Something scratches far off.");    // the rooms' DarkDesc
+        Cell("r3c3").Short("A quiet corner").Long("The tunnel ends in a corner where the air is still.").Item("/domains/x/obj/bone");
+        Cell("r1c3").Block("south", "Roots as thick as an arm close the way south.");
+        Spawn(2, "/domains/x/mob/rabbit");        // anywhere in the maze, topped up every ResetSeconds
+        Wanderer("/domains/x/mob/stoat", range: Self);   // walks the whole maze
+    }
+}
+```
+
+**The numbers.** Each cell is the sum of its openings: **north 1, east 2, south 4, west 8, up 16, down 32**; 0 is solid rock, where no room is made. 14 is east, south and west; 42 is east, west and down. Up leads to the same row and column on the level above (the `Level` before it in the file), down to the level below. Cells are named `r{row}c{col}` from 1; in a maze of more than one level the level comes first: `l2r1c4`.
+
+**Openings must match.** North of one cell needs south of the cell above, east needs west, up needs the down of the level above. A one-way passage is made on purpose: `Cell("r2c1").OneWay("north", because: "a drop you can climb down but not up")` (the cell has the opening, its neighbour has no way back). An opening off the edge of the grid (or up from the first level, or down from the last) must be used by an `Entrance` or an `Exit`; the two are the same, `Exit` is a name for the one you think of as the far end, and a maze may have several of each.
+
+**How a room reads.** By the shape of its openings on its level: one is a `deadend`, two opposite a `corridor`, two at a right angle a `bend`, three a `junction`, four a `cross`; stairs up and down add a sentence (`+up`, `+down`). `Shape(kind, short, long, long, ...)` gives the lines; each room takes one long, chosen by a hash of the maze's path and the cell, so a room always reads the same and two neighbours seldom match. A shape you do not write has a plain default. A cell's own `Short` and `Long` replace its shape's; details are the maze's, then the cell's.
+
+| Member | What |
+|---|---|
+| `Level(rows...)` | One level; call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
+| `Entrance(cell, dir, room)`, `Exit(...)` | A link to a real room, which must have its way back to the cell. |
+| `Shape(kind, short, longs...)` | `deadend`, `corridor`, `bend`, `junction`, `cross`; `+up`, `+down` for the stair sentence. |
+| `Detail`, `Smell`, `Sound`, `Light(n)`, `Dark()` | For every room of the maze. Never `Safe` as a whole. |
+| `Cell(id)` | `.Short`, `.Long`, `.Detail`, `.Item(path)` (put back at reset), `.Spawn(path, n)`, `.Hide(id, path, difficulty, names, foundLine)` (as `HideItem`), `.OneWay(dir, because)`, `.Block(dir, message)` (as `BlockExit`), `.Safe()`. |
+| `Spawn(n, paths...)` | Creatures anywhere: each is put in a cell chosen by `Seed` and the count of resets; the maze tops them up every `ResetSeconds` (300) once one of its rooms has loaded. |
+| `Wanderer(path, range: Self)` | Placed and kept as `Spawn`'s. It walks the maze if its own file calls `SetWander` and leaves `WanderRange` empty: its range is then the rooms of the directory it stands in, which is the maze. A generator can use a maze's rooms too (`DefineRange("warren", "/domains/x/warren/*")` in the area). |
+
+The rooms take their area from the maze file's directory (`/domains/x/area.cs`). `update /domains/x/warren` recompiles the maze and rebuilds every room of it that is loaded, with the people in them; `update` of one room rebuilds that room. A mistake in the grid itself (rows of different lengths, levels of different sizes, a number above 63, a `Cell` or a link on a cell that is not there) stops the maze from loading, and none of its rooms can be made: the error says why. Anything else (an opening with no way back, a cell nobody can reach) does not stop it; `QueryProblems()` on the maze lists it, and the lint (check 22) reports it as an error: every opening matched, every cell reachable from an entrance and an entrance reachable from every cell (a warning past a `OneWay`), the links' rooms exist and lead back, no file in the maze's directory, the spawn and item paths exist, and a wanderer that does not call `SetWander`. The lint also counts a maze's rooms as rooms that exist, so a real room may lead into one. `tests/maze_test.py` has small fixture mazes that use every part.
+
 ## Credits: who made it
 
 Any room, creature, person or item can say who made it. In `Create()`:

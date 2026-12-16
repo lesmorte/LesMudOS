@@ -122,6 +122,7 @@ State:
 Rules:
 
 - `LoadObject(path)` returns the existing blueprint if there is one, whatever version it runs. Otherwise it instantiates `current[path]`, compiling if needed.
+- A path with no file and no compiled program may still be loaded: the driver asks the master (`IMaster.VirtualProgram`) for a program that makes it, and if there is one it instantiates that program under the path, as a named object whose name is not its program's path (a *virtual* object; the sample mudlib uses it for the rooms of a maze, BUILDING.md "A maze"). Code that names a room should use its object name, not its program path; for every object loaded from its own file the two are the same.
 - `CloneObject(path)` always instantiates `current[path]`.
 - `UpdateProgram(path)`:
   1. Asks the master for permission.

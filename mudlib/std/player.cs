@@ -1436,7 +1436,10 @@ public class Player : Adventurer
     /// The LPmud "update": recompile a source file. If its blueprint object is
     /// loaded, move the living things out, destruct the old object together
     /// with its other contents, load the new one (whose Create() restocks it),
-    /// and move the living things back in.
+    /// and move the living things back in. The new object may name rooms made
+    /// from it (QueryVirtualRooms: a maze's cells); those that are loaded are
+    /// rebuilt the same way. A room with no file of its own (a maze's cell) is
+    /// rebuilt from what it was made from, with nothing to recompile.
     /// </summary>
     private bool CmdUpdate(string args)
     {
@@ -1446,21 +1449,34 @@ public class Player : Adventurer
         args = ResolvePath(args); // relative to the current directory
         if (UpdateRefusal(args) is { } refusal) { Write(refusal + "\n"); return true; }
         var old = FindObject(args);
+        if (old is { IsClone: false } && old.ProgramPath != old.Name && ReadFile(args + ".cs") == null)
+        {
+            ReplaceLoaded(old, args);
+            return true;
+        }
         var stale = UpdateProgram(args); // throws with compiler errors; nothing has been touched yet
         Write($"Recompiled {Esc(args)}; {stale.Count} program(s) invalidated: {Esc(string.Join(", ", stale))}\n");
         if (old == null) return true;
 
-        // Only the people go through the Void; creatures and objects are rebuilt with the room.
+        var fresh = ReplaceLoaded(old, args);
+        foreach (var path in fresh.Call<List<string>>("QueryVirtualRooms") ?? new List<string>())
+            if (FindObject(path) is { IsClone: false } room) ReplaceLoaded(room, path);
+        return true;
+    }
+
+    /// <summary>Destruct a loaded blueprint and load it again: only the people go through the Void; creatures and objects are rebuilt with the room.</summary>
+    private ObjectRef ReplaceLoaded(ObjectRef old, string path)
+    {
         var occupants = AllInventory(old).Where(Interactive).ToList();
         var limbo = LoadObject("/std/void");
         foreach (var ob in occupants) MoveObject(ob, limbo);
         Destruct(old);
 
-        var fresh = LoadObject(args);
+        var fresh = LoadObject(path);
         foreach (var ob in occupants)
             if (ob.IsAlive) MoveObject(ob, fresh);
         Write($"Replaced {Esc(fresh.Name)}; moved {occupants.Count} occupant(s) back in.\n");
-        return true;
+        return fresh;
     }
 
     private bool CmdClone(string args)

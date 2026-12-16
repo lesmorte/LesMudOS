@@ -46,6 +46,14 @@ public interface IMaster
     /// The master's own calls while it answers are not checked.
     /// </summary>
     bool ValidCall(ObjectRef target, string function) => true;
+
+    /// <summary>
+    /// Optional (default null). Asked by LoadObject for a path that has no file and no compiled program, and only then. A program
+    /// path in answer makes the driver load one named (not clone) object of that program under the path asked for, call its
+    /// SetupVirtual(path), then its Create(). Null leaves the load to fail as it would have. Never asked for a path of sandbox space
+    /// (a path ObjectDomain gives a domain), and the program named must be real code too.
+    /// </summary>
+    string? VirtualProgram(string path) => null;
 }
 
 /// <summary>One entry of a mudlib directory, as returned by GetDir.</summary>
