@@ -64,6 +64,22 @@ public class WorldConfig : World
 | `HelpRanks`, `HelpLight` | "" | the world's paragraph of `help ranks` (where the trainers are) and line of `help light` (who sells light) |
 | `LegacyQuestGivers` | none | quests given before the quest journal existed (old saves only) |
 | `WorkroomTemplate` | `/std/workroom_template.txt` (neutral) | the text file a wizard's workroom is made from, once (`/std/player`; BUILDING.md, "Your workroom"): `$NAME$` the wizard's name, `$HOME$` their home, `$OUT$` the start room |
+| `XpTable`, `XpTableVersion`, `PreviousXpTable`, `XpRescaleText` | empty (the engine's table), 1, empty, a plain line | the experience needed for each level, and the one rescale of existing characters (below) |
+| `LevelHeal` | `"full"` | what reaching a level does to Vitality: `"full"` or `"next_half"` (below) |
+
+### A world's own levels
+
+`XpTable` is nine whole numbers, rising: the experience in all to reach levels 2 to 10 (at an experience modifier of 1). Left empty, the engine's table is used, and so it is for anything that does not have nine rising numbers. Past level 10 the engine's curve through the level 10 number stays. Everything that reads the table (the next level in `xp` and `score`, the level-up check, `setlevel`) uses the world's.
+
+```csharp
+XpTable = new int[] { 200, 600, 1300, 2400, 5400, 12000, 21700, 34100, 49300 };
+XpTableVersion = 2;
+PreviousXpTable = new int[] { 100, 300, 600, 1000, 5400, 12000, 21700, 34100, 49300 };
+```
+
+A character saves the version their experience was last reckoned under (a save from before versions counts as 0). At login, if that is lower than `XpTableVersion` and `PreviousXpTable` is given, the character keeps their level and the same share of the way to the next one on the new table: the new experience is the new floor of their level plus the share of the new span, where the share is the old experience's place between the old floors. Each floor is multiplied by the character's own experience modifier, the result is rounded half away from zero, and it is kept inside the level, so nobody gains or loses a level. A level whose two floors are the same in both tables is left alone, as is a character with no experience. The character is told `XpRescaleText` once, and the version is saved, so it never happens twice; a character made under the current version is only marked. With no `PreviousXpTable` nobody is rescaled.
+
+`LevelHeal = "next_half"` changes what a level does to Vitality, after the maximum has risen: below half the new maximum it becomes half, rounded up; at or above half it becomes the maximum. It is applied once for each award of experience, after the last level gained, even if the award gives several. Endurance and Focus are not touched (as with `"full"`). The level-up message then says "You feel stronger, and your wounds trouble you less." where `"full"` says "fully healed". Test it with `tests/world_levels_test.py`.
 
 A new setting is a field of `/std/world` with a neutral default and a `Query` method (read-only by name, so sandbox code may read it too), read through `/secure/world`; a world that does not set it keeps working. Tests change settings in their temporary mudlib with `smoke_test.set_world(mudlib, StartRoom="...")`, and `smoke_test.use_town(mudlib)` makes the demo Town the world of an engine suite whatever game the tree holds.
 

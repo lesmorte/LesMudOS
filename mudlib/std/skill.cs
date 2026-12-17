@@ -50,6 +50,21 @@ public abstract class Skill : MudObject
     /// Nothing else interrupts a preparation but a stagger, which gives half the cost back.
     /// </summary>
     protected bool Spoilable;
+    /// <summary>
+    /// True for a reaction: used while its user is ready or recovering (never while preparing another action), it resolves at once, does not move
+    /// the user's Ready Time and does not touch a queued action. It pays its cost when used and must give a "wait" of its own (Effect("wait", 20));
+    /// after any reaction the same user may use no other for Living.ReactionGap seconds. With IsAttack it makes the ordinary hit roll and deals damage.
+    /// </summary>
+    protected bool Reaction;
+    /// <summary>
+    /// The skill's own wording for its blow, used in place of the weapon's ladder (/secure/blows). One entry serves every rung; four entries give one
+    /// per rung (a blow under 10%, under 25%, under 40% and 40% or more of the target's maximum Vitality). Any other number is ignored. An entry
+    /// is the three views of the sentence, separated by "|" and each without its subject or its full stop: what the attacker reads after "You",
+    /// what the target reads after the attacker's name, and what the room reads after it. In them {target} is the target's name (in the target's
+    /// own view it is "you") and {their} the attacker's possessive: BlowWords.Add("slam your shield into {target}|slams {their} shield into you|slams
+    /// {their} shield into {target}"). The sentence takes the usual suffixes (a critical hit, a block, the verbose damage note).
+    /// </summary>
+    protected List<string> BlowWords = new();
 
     // ---- Ranks (docs/specs/skill-ranks.md) ----
     // Every active skill has ranks I, II, III ... The rank I numbers are the fields above (and Effect lines for numbers of the skill's
@@ -201,6 +216,12 @@ public abstract class Skill : MudObject
     /// <summary>The damage factor when the attack starts the fight from hiding (the "ambush" Effect: Precision Strike), or 0 if it has no such bonus.</summary>
     public double QueryAmbushFactorFor(ObjectRef? user) => RankValue("ambush", RankOf(user));
 
+    /// <summary>The skill's own blow wording (see BlowWords): none, one entry for every rung, or four. A copy.</summary>
+    public List<string> QueryBlowWords() => BlowWords.Count is 1 or 4 && BlowWords.All(w => w.Split('|').Length == 3) ? new List<string>(BlowWords) : new List<string>();
+
+    /// <summary>Is this a reaction (used off the clock, with a wait of its own and the shared lock)?</summary>
+    public bool QueryReaction() => Reaction;
+
     /// <summary>Does being hit while preparing spoil this skill (Aimed Shot)?</summary>
     public bool QuerySpoilable() => Spoilable;
 
@@ -277,7 +298,8 @@ public abstract class Skill : MudObject
         var cost = new List<string>();
         if (endurance > 0) cost.Add($"{endurance} Endurance");
         if (focus > 0) cost.Add($"{focus} Focus");
-        var timing = Kind == "trait" ? "" : $" [{(cost.Count == 0 ? "free" : string.Join(", ", cost))}; " +
+        var costs = cost.Count == 0 ? "free" : string.Join(", ", cost);
+        var timing = Kind == "trait" ? "" : Reaction ? $" [reaction; {costs}; every {QueryWaitSeconds(rank)} s]" : $" [{costs}; " +
             (Preparation > 0 ? $"wind-up {Num(Preparation * 2)} s, " : "") + $"{Num(delaySeconds)} s]";
         var name = Command == "" ? Title : $"{{cmd}}{Command}{{/}} ({QueryTitleAt(rank)})";
         return $"{name}{timing}: {QuerySummaryAt(rank)}";

@@ -590,6 +590,9 @@ public abstract class Living : Thing
     /// <summary>True while a player sits resting (docs/specs/rest.md). Creatures and NPCs never do.</summary>
     public virtual bool QueryResting() => false;
 
+    /// <summary>Is this a body whose player's connection has dropped? Only a player's body can be; it takes no actions of its own.</summary>
+    public virtual bool QueryLinkDead() => false;
+
     private void ForgetDamageIfRecovered()
     {
         if (damageDealt.Count > 0 && enemies.Count == 0 && Vitality >= QueryMaxVitality()) damageDealt.Clear();
@@ -1489,6 +1492,25 @@ public abstract class Living : Thing
         return (parts[0], parts.Length > 1 ? parts[1] : parts[0] + "s", parts.Length > 2 ? parts[2] : "");
     }
 
+    /// <summary>
+    /// The skill's own wording for this blow (/std/skill BlowWords), as the three views of the sentence (attacker after "You", target after the
+    /// attacker's name, room after it), or null: the action has no skill, the skill gives none, or it does not give one for this rung.
+    /// </summary>
+    private string[]? SkillBlowWords(CombatAction action, int tier, string theirs, string possessive)
+    {
+        if (action.Skill == null || !action.Skill.IsAlive) return null;
+        var lines = action.Skill.Call<List<string>>("QueryBlowWords");
+        if (lines == null || lines.Count == 0) return null;
+        var views = (lines.Count == 4 ? lines[Math.Clamp(tier, 0, 3)] : lines[0]).Split('|');
+        if (views.Length != 3) return null;
+        return new[]
+        {
+            views[0].Replace("{target}", theirs).Replace("{their}", possessive),
+            views[1].Replace("{target}", "you").Replace("{their}", possessive),
+            views[2].Replace("{target}", theirs).Replace("{their}", possessive),
+        };
+    }
+
     private void Attack(ObjectRef target, CombatAction action)
     {
         var room = Environment();
@@ -1559,9 +1581,18 @@ public abstract class Living : Thing
         var mine = DamageNote(applied, true);
         var theirNote = target.Call<string>("DamageNote", applied, false) ?? "";
         var (youWord, themWord, how) = BlowWords(action, tier);
-        Tell($"You {youWord} {theirs}{how}." + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
-        TellObject(target, $"{label} {themWord} you{how}." + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
-        TellRoom(room, $"{label} {themWord} {theirs}{how}." + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
+        var youSays = $"You {youWord} {theirs}{how}.";
+        var targetSays = $"{label} {themWord} you{how}.";
+        var roomSays = $"{label} {themWord} {theirs}{how}.";
+        if (SkillBlowWords(action, tier, theirs, dark ? "its" : QueryPossessive()) is { } own)
+        {
+            youSays = $"You {own[0]}.";
+            targetSays = $"{label} {own[1]}.";
+            roomSays = $"{label} {own[2]}.";
+        }
+        Tell(youSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
+        TellObject(target, targetSays + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
+        TellRoom(room, roomSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
         if (capped) Tell($"The shot is true, but {theirs} twists away at the last moment and takes only part of it.\n");
         target.Call("FinishDamage", Self);
         if (target.IsAlive && !target.Call<bool>("IsDead")) target.Call("SpoilPreparation", Self); // a shot being aimed at this moment is spoiled
@@ -2006,6 +2037,7 @@ public abstract class Living : Thing
         if (ambush && skill.Call<double>("QueryAmbushFactorFor", Self) is > 0 and var ambushFactor) action.DamageFactor = ambushFactor;
         if (!CanPay(action))
             return QueryEndurance() < action.EnduranceCost ? "You are too tired for that." : "You do not have the focus for that.";
+        if (skill.Call<bool>("QueryReaction")) return UseReaction(action, target);
         if (QueryReady())
         {
             queued = null;
@@ -2017,6 +2049,51 @@ public abstract class Living : Thing
         queuedTarget = target;
         Tell($"You are not ready yet. You will use {action.Name} as soon as you can" + (replaced ? ", instead of what you had planned" : "") + ". ({cmd}stop{/} cancels.)\n");
         Kick();
+        return null;
+    }
+
+    // ---- Combat: reactions ----
+    // A reaction (a skill with Reaction = true, docs/BUILDING.md "A reaction") is used off the clock: while its user is ready or recovering it
+    // resolves at once and leaves the Ready Time, the current action and the queued one alone. One lock is shared by every reaction of a
+    // creature, and each reaction has a wait of its own (the skill wait). Players use it through their skill command, creatures through UseSkill.
+
+    /// <summary>Seconds after any reaction before the same creature may use another (a different one: the same one has its own, longer wait).</summary>
+    public const int ReactionGap = 3;
+
+    private long reactionLockUntil;
+
+    /// <summary>Whole seconds (rounded up) until this creature may use a reaction again; 0 if it may now.</summary>
+    public int QueryReactionGapLeft()
+    {
+        var left = reactionLockUntil - TimeMs();
+        return left <= 0 ? 0 : (int)((left + 999) / 1000);
+    }
+
+    private string? UseReaction(CombatAction action, ObjectRef? target)
+    {
+        if (Dead || QueryLinkDead()) return "You are in no state to do that.";
+        if (phase == "preparing") return $"You are in the middle of your {(current?.Name ?? "action").ToLowerInvariant()}.";
+        if (QueryReactionGapLeft() is > 0 and var gap) return $"You cannot react again so soon: {gap} second{(gap == 1 ? "" : "s")} left before you may.";
+        if (action.Kind == "attack")
+        {
+            target ??= FirstPresentEnemy();
+            if (target == null) return "You have no one to strike.";
+            if (!QueryFightingWith(target))
+            {
+                // A creature's reaction against one it is not yet fighting (a player's command has made the fight already).
+                if (CanFight(target) is { } no) return no;
+                OpenFight(target);
+            }
+            Focus(target);
+        }
+        if (action.EnduranceCost > 0 || action.FocusCost > 0)
+        {
+            if (!SpendResources(action.EnduranceCost, action.FocusCost)) return "You cannot pay for that.";
+        }
+        var now = TimeMs();
+        reactionLockUntil = now + ReactionGap * 1000L;
+        if (action.WaitSeconds > 0) skillWaits[action.Id] = now + action.WaitSeconds * 1000L;
+        Resolve(action, target);
         return null;
     }
 

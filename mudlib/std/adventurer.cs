@@ -373,22 +373,69 @@ public abstract class Adventurer : QuestJournal
     }
 
     // Experience to reach levels 0 to 10 (modifier 1.0). Levels 6 to 10 come from the corridor pace model (docs/CORRIDOR_BALANCE.md).
-    private static readonly int[] XpTable = { 0, 0, 100, 300, 600, 1000, 5400, 12000, 21700, 34100, 49300 };
+    // A world may give its own for levels 2 to 10 (/std/world XpTable); this one is what the engine uses when it does not.
+    private static readonly int[] DefaultXpTable = { 0, 0, 100, 300, 600, 1000, 5400, 12000, 21700, 34100, 49300 };
+
+    /// <summary>The nine numbers of a world's table (levels 2 to 10) laid out by level (index 0 to 10), or the engine's own for no table.</summary>
+    private static int[] TableByLevel(int[]? levels2to10)
+    {
+        if (levels2to10 == null || levels2to10.Length != 9) return DefaultXpTable;
+        var table = new int[11];
+        for (var i = 0; i < 9; i++) table[i + 2] = levels2to10[i];
+        return table;
+    }
 
     /// <summary>
     /// The levelling table, in one place: experience needed to reach level n, times the experience modifier. Level 1 needs nothing.
-    /// Levels 2 to 5 are 50 n (n - 1); levels 6 to 10 are the table; beyond level 10 the curve is a provisional power law through
-    /// level 10 (49,300 x (n / 10)^3), to be re-fitted when there is content for those levels.
+    /// Levels 2 to 10 are the table (the world's if it sets one); beyond level 10 the curve is a provisional power law through
+    /// level 10 (the level 10 number x (n / 10)^3), to be re-fitted when there is content for those levels.
     /// </summary>
-    public static int ExperienceFor(int level, double modifier)
+    public static int ExperienceFor(int level, double modifier) => ExperienceFor(level, modifier, null);
+
+    /// <summary>The same with a world's table (nine numbers, levels 2 to 10), or null for the engine's own.</summary>
+    public static int ExperienceFor(int level, double modifier, int[]? levels2to10)
     {
         if (level <= 1) return 0;
-        double basis = level < XpTable.Length ? XpTable[level] : XpTable[10] * Math.Pow(level / 10.0, 3.0);
+        var xpTable = TableByLevel(levels2to10);
+        double basis = level < xpTable.Length ? xpTable[level] : xpTable[10] * Math.Pow(level / 10.0, 3.0);
         return (int)Math.Round(basis * modifier, MidpointRounding.AwayFromZero);
     }
 
+    /// <summary>Experience at which a level begins under the world's table, for this character's modifier.</summary>
+    private int FloorFor(int level, int[]? table) => ExperienceFor(level, expModifier, table);
+
+    // The table version this character's experience was last reckoned under (0: saved before versions existed).
+    [Saved] private int xpTableVersion;
+
+    /// <summary>
+    /// Once, at login: if the world's table has a newer version than the one this character's experience was reckoned under and the world
+    /// gives the table it replaced, the character keeps their level and the same share of the way to the next, on the new table. Nobody gains
+    /// or loses a level by it. Characters made under the current version are never touched.
+    /// </summary>
+    protected void ReckonExperience()
+    {
+        var world = WorldConfig();
+        var current = world.Call<int>("QueryXpTableVersion");
+        if (xpTableVersion >= current) return;
+        xpTableVersion = current;
+        var previous = world.Call<int[]>("QueryPreviousXpTable") ?? new int[0];
+        var table = world.Call<int[]>("QueryXpTable") ?? new int[0];
+        PersistNow();
+        if (xp <= 0 || previous.Length != 9 || Level < 1 || Level >= MaxLevel) return; // a character with no experience (a new one) has nothing to rescale
+        long oldFloor = FloorFor(Level, previous), oldNext = FloorFor(Level + 1, previous);
+        long newFloor = FloorFor(Level, table), newNext = FloorFor(Level + 1, table);
+        if (oldFloor == newFloor && oldNext == newNext) return;
+        if (oldNext <= oldFloor || newNext <= newFloor) return;
+        var into = Math.Clamp((long)xp - oldFloor, 0, oldNext - oldFloor - 1);
+        var span = newNext - newFloor;
+        var den = oldNext - oldFloor;
+        var result = newFloor + (2 * into * span + den) / (2 * den); // half away from zero (all numbers are not negative)
+        xp = (int)Math.Clamp(result, newFloor, newNext - 1);
+        Tell(world.Call<string>("QueryXpRescaleText") ?? "");
+    }
+
     /// <summary>Experience needed to reach a level with this character's classes (the largest experience modifier among them).</summary>
-    public int QueryXpForLevel(int level) => ExperienceFor(level, expModifier);
+    public int QueryXpForLevel(int level) => ExperienceFor(level, expModifier, WorldConfig().Call<int[]>("QueryXpTable"));
 
     public double QueryExpModifier() => expModifier;
 
@@ -409,14 +456,25 @@ public abstract class Adventurer : QuestJournal
 
     private void CheckLevelUp()
     {
+        var gained = false;
+        var nextHalf = false;
         while (Level < MaxLevel && xp >= QueryXpForLevel(Level + 1))
         {
+            if (!gained) nextHalf = WorldConfig().Call<string>("QueryLevelHeal") == "next_half";
+            gained = true;
             Level++;
-            Vitality = QueryMaxVitality();
-            Tell($"You have reached level {Level}! You feel stronger and fully healed. Maximum Vitality is now {QueryMaxVitality()}.\n" +
+            if (!nextHalf) Vitality = QueryMaxVitality();
+            Tell($"You have reached level {Level}! " + (nextHalf ? "You feel stronger, and your wounds trouble you less." : "You feel stronger and fully healed.") +
+                 $" Maximum Vitality is now {QueryMaxVitality()}.\n" +
                  $"You have {PointsText(QueryAttributePoints())} to place in your attributes: {{cmd}}improve{{/}} ATTRIBUTE.\n");
             if (Level is 10 or 25 or 50 or 75 or 100) ReportEvent("level.milestone", Level.ToString(), new Dictionary<string, string> { ["level"] = Level.ToString() });
             LearnClassSkills();
+        }
+        if (gained && nextHalf)
+        {
+            // Once an award, after the last level and after the maximum has risen: below half the maximum, up to half (rounded up); else full.
+            var max = QueryMaxVitality();
+            Vitality = Vitality * 2 < max ? (max + 1) / 2 : max;
         }
     }
 
@@ -1544,7 +1602,7 @@ public abstract class Adventurer : QuestJournal
     /// <summary>True while this body has lost its connection and is still in the world.</summary>
     protected bool linkDead;
 
-    public bool QueryLinkDead() => linkDead;
+    public override bool QueryLinkDead() => linkDead;
 
     protected virtual void LinkDeadDied() { }
 
