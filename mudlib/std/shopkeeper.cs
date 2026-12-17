@@ -129,18 +129,45 @@ public class Shopkeeper : Npc
     {
         if (ThisPlayer() is { } looker && !SellsTo(looker)) return false;
         if (TooDark()) return true;
-        var text = new StringBuilder($"{Name} has these for sale:\n");
-        foreach (var entry in stock)
-            if (entry.Sample is { IsAlive: true } sample)
-            {
-                // Padded by the width of the visible text, so markup in a name cannot shift the prices.
-                var item = Cap(sample.Call<string>("Short") ?? "something");
-                // The short phrase of its tags ("slashing sword") and the calling note ("Mages and Priests only": nobody should buy what they cannot wear).
-                var tag = string.Join("; ", new[] { sample.Call<string>("QueryTagSummary") ?? "", sample.Call<string>("QueryCallingTag") ?? "" }.Where(x => x != ""));
-                text.Append($"  {item}{new string(' ', Math.Max(0, 32 - Markup(item, false).Length))}{UnitPrice(entry),5} gold{(tag == "" ? "" : "  (" + tag + ")")}\n");
-            }
+        var header = $"{Name} has these for sale:";
+        var text = new StringBuilder(header + "\n");
+        var options = new List<Dictionary<string, object?>>();
+        var picker = LoadObject("/secure/picker");
+        var player = ThisPlayer();
+        for (var i = 0; i < stock.Count; i++)
+        {
+            var entry = stock[i];
+            if (entry.Sample is not { IsAlive: true } sample) continue;
+            // Padded by the width of the visible text, so markup in a name cannot shift the prices.
+            var item = Cap(sample.Call<string>("Short") ?? "something");
+            // The short phrase of its tags ("slashing sword") and the calling note ("Mages and Priests only": nobody should buy what they cannot wear).
+            var tag = string.Join("; ", new[] { sample.Call<string>("QueryTagSummary") ?? "", sample.Call<string>("QueryCallingTag") ?? "" }.Where(x => x != ""));
+            var line = $"{UnitPrice(entry),5} gold{(tag == "" ? "" : "  (" + tag + ")")}";
+            text.Append($"  {item}{new string(' ', Math.Max(0, 32 - Markup(item, false).Length))}{line}\n");
+            // A piece the customer's calling bars is said so in what the purchase costs: confirming it is the second asking that buy would want.
+            var barred = player?.Call<string>("QueryCallingRefusal", sample);
+            var cost = $"It costs {UnitPrice(entry)} gold" + (string.IsNullOrEmpty(barred) ? "" : ". " + barred + " No gold is taken until you confirm");
+            options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", i.ToString(), item, line, sample.Call<string>("Long") ?? "", true, cost)!);
+        }
+        // Through the picker: a number buys that thing, as "buy NAME" does. A customer it cannot be offered to (or a stock too long for it) gets the plain list.
+        if (player != null && options.Count > 0 && picker.Call<bool>("Open", player, header, options, nameof(PickedStock), Environment(player), $"{Name} stops waiting for you to choose."))
+            return true;
         Write(text.ToString());
         return true;
+    }
+
+    /// <summary>What the picker runs when a number of the browse list is confirmed: the purchase of one, as "buy NAME" makes it. True when bought.</summary>
+    public bool PickedStock(ObjectRef player, string id)
+    {
+        var from = PreviousObject();
+        if (from == null || from.IsClone || from.Domain != "" || from.ProgramPath != "/secure/picker" || player == null || player != ThisPlayer()) return false;
+        if (!SellsTo(player) || TooDark()) return false;
+        if (!int.TryParse(id, out var index) || index < 0 || index >= stock.Count || stock[index].Sample is not { IsAlive: true })
+        {
+            Write("That is no longer for sale.\n");
+            return false;
+        }
+        return BuyEntry(player, stock[index], 1, "", true);
     }
 
     private bool CmdBuy(string args)
@@ -151,13 +178,23 @@ public class Shopkeeper : Npc
         var entry = Find(noun);
         var buyer = ThisPlayer();
         if (entry == null || buyer == null) { Write($"{Name} does not sell '{Esc(args)}'. Try {{cmd}}browse{{/}}.\n"); return true; }
+        BuyEntry(buyer, entry, count, args, false);
+        return true;
+    }
+
+    /// <summary>
+    /// The purchase of count of a stock entry, whether typed ("buy NAME") or chosen from the browse list. True if it was bought. confirmed: the buyer
+    /// has already been told what the purchase is (a calling that bars the piece included), so it is not asked again.
+    /// </summary>
+    private bool BuyEntry(ObjectRef buyer, Stock entry, int count, string args, bool confirmed)
+    {
         var sample = entry.Sample!;
-        if (count > 1 && !sample.Call<bool>("QueryStackable")) { Write("You can buy that only one at a time.\n"); return true; }
-        if (count > MaxPurchase) { Write($"{Name} cannot sell more than {MaxPurchase} at once.\n"); return true; }
+        if (count > 1 && !sample.Call<bool>("QueryStackable")) { Write("You can buy that only one at a time.\n"); return false; }
+        if (count > MaxPurchase) { Write($"{Name} cannot sell more than {MaxPurchase} at once.\n"); return false; }
         var total = (long)UnitPrice(entry) * count;
         // A piece the buyer's calling bars: say so before taking any gold, and sell it only when asked a second time.
         var barred = buyer.Call<string>("QueryCallingRefusal", sample);
-        if (barred != null)
+        if (barred != null && !confirmed)
         {
             var who = buyer.Call<string>("QueryName") ?? "";
             if (!warned.TryGetValue(who, out var told) || told.path != entry.Path || told.until < TimeMs())
@@ -165,14 +202,14 @@ public class Shopkeeper : Npc
                 if (warned.Count > 200) warned.Clear();
                 warned[who] = (entry.Path, TimeMs() + 120000);
                 Write($"{barred} No gold has been taken. Say {{cmd}}buy {Esc(args)}{{/}} again if you want it anyway.\n");
-                return true;
+                return false;
             }
             warned.Remove(who);
         }
         if (total > int.MaxValue || !buyer.Call<bool>("AddGold", -(int)total))
         {
             Write(count == 1 ? $"You cannot afford that. It costs {total} gold.\n" : $"You cannot afford that. {count} cost {total} gold.\n");
-            return true;
+            return false;
         }
         var what = count == 1 ? sample.Call<string>("Short") : sample.Call<string>("DescribeCount", count) ?? sample.Call<string>("Short");
         bool bought;
@@ -182,7 +219,7 @@ public class Shopkeeper : Npc
         if (!bought)
         {
             buyer.Call("AddGold", (int)total);
-            return true;
+            return false;
         }
         buyer.Call("RestDisturbed", "buy");
         Write($"You buy {what} for {total} gold.\n");

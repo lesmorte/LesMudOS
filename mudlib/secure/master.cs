@@ -348,6 +348,7 @@ public class Master : MudObject, IMaster
         ["/secure/events"] = new() { "PreviewEss", "ClassName", "Describe" },
         ["/secure/ranks"] = new() { "PriceFor" },
         ["/secure/roster"] = new() { "Visible" },
+        ["/secure/picker"] = new() { "Open", "MakeOption", "Register" }, // each checks its caller itself: trusted code, or a wizard's own object for that wizard in their workshop
         ["/secure/gmcp"] = new() { "Content" }, // checks the sandbox space itself: only to players in the caller's own (docs/BUILDING.md) // answers "visible" to a direct call from sandbox code (docs/specs/who-and-visibility.md section 6)
     };
 

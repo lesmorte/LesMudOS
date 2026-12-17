@@ -228,7 +228,10 @@ public class Trainer : Shopkeeper
         if (calling == null) return false;
         if (calling == "") { Write(refusal + "\n"); return true; }
         var list = OffersFor(calling);
-        var text = new StringBuilder($"{Name} teaches {Plural(CallingName(calling))}:\n");
+        var header = $"{Name} teaches {Plural(CallingName(calling))}:";
+        var text = new StringBuilder(header + "\n");
+        var options = new List<Dictionary<string, object?>>();
+        var picker = LoadObject("/secure/picker");
         if (list.Count == 0) text.Append("  nothing at the moment.\n");
         foreach (var o in list)
         {
@@ -246,22 +249,54 @@ public class Trainer : Shopkeeper
                 : allMet ? "you can learn it now" : "locked";
             var name = skill.Call<string>("QueryTitleAt", o.Rank) ?? o.Skill;
             var word = skill.Call<string>("QueryCommand") ?? "";
-            text.Append($"  {{cmd}}{name}{{/}} ({word}){new string(' ', Math.Max(1, 26 - name.Length - word.Length))}{o.Price,4} gold   {status}\n");
-            if (held >= o.Rank) continue;
-            for (var i = 0; i < state.Count; i++)
+            var head = $"{{cmd}}{name}{{/}} ({word})";
+            var rest = $"{o.Price,4} gold   {status}";
+            text.Append($"  {head}{new string(' ', Math.Max(1, 26 - name.Length - word.Length))}{rest}\n");
+            var more = new StringBuilder();
+            if (held < o.Rank)
             {
-                var met = state[i].StartsWith("1|");
-                text.Append($"      {(met ? "[x]" : "[ ]")} {state[i].Substring(2)}\n");
-                var line = i == 0 ? "" : o.Requirements[i - 1];
-                if (!met && line != "" && rankLines.TryGetValue(line, out var said)) text.Append($"          {Name} says: \"{said}\"\n");
+                for (var i = 0; i < state.Count; i++)
+                {
+                    var met = state[i].StartsWith("1|");
+                    more.Append($"{(met ? "[x]" : "[ ]")} {state[i].Substring(2)}\n");
+                    var line = i == 0 ? "" : o.Requirements[i - 1];
+                    if (!met && line != "" && rankLines.TryGetValue(line, out var said)) more.Append($"    {Name} says: \"{said}\"\n");
+                }
+                if (state.Count > 0 && state.Skip(1).Any(l => l.Contains("nobody keeps that account yet")))
+                    more.Append($"    {Name} says: \"There is no one to vouch for that yet. When there is, I will know.\"\n");
+                foreach (var l in more.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)) text.Append("      " + l + "\n");
             }
-            if (state.Count > 0 && state.Skip(1).Any(l => l.Contains("nobody keeps that account yet")))
-                text.Append($"          {Name} says: \"There is no one to vouch for that yet. When there is, I will know.\"\n");
+            var help = $"{name} ({word}): {status}.\n" + more.ToString().TrimEnd('\n');
+            options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", $"{o.Skill}|{o.Rank}", head, rest, help, true, $"It costs {o.Price} gold, and the gold is always paid")!);
+            options[^1]["detail"] = more.ToString().TrimEnd('\n'); // under its line in the list, as the requirements were listed before
+        }
+        // Through the picker: a number buys that rank, as "train SKILL" does. A customer it cannot be offered to gets the plain list.
+        var closing = (ElsewhereLine != "" ? ElsewhereLine + "\n" : "");
+        if (options.Count > 0 && picker.Call<bool>("Open", who, header, options, nameof(PickedRank), Environment(who), $"{Name} stops waiting for you to choose."))
+        {
+            if (closing != "") Write(closing);
+            return true;
         }
         text.Append("The gold is always paid. Type {cmd}train{/} SKILL to learn the next rank. ({cmd}lessons{/} shows this list again.)\n");
-        if (ElsewhereLine != "") text.Append(ElsewhereLine + "\n");
+        text.Append(closing);
         Write(text.ToString());
         return true;
+    }
+
+    /// <summary>What the picker runs when a number of the ranks list is confirmed: the rank bought as "train SKILL" buys it. True when the rank was learned.</summary>
+    public bool PickedRank(ObjectRef who, string id)
+    {
+        var from = PreviousObject();
+        if (from == null || from.IsClone || from.Domain != "" || from.ProgramPath != "/secure/picker" || who == null || who != ThisPlayer() || !TeachesTo(who)) return false;
+        var parts = id.Split('|');
+        if (parts.Length != 2 || !int.TryParse(parts[1], out var rank)) return false;
+        var skill = SkillFile(parts[0]);
+        var held = who.Call<int>("QuerySkillRank", parts[0]);
+        if (skill == null || CallingOf(who, out _) is not { Length: > 0 }) { Write("That is not taught to you here now. Type {cmd}ranks{/}.\n"); return false; }
+        if (held >= rank) { Write($"You know {skill.Call<string>("QueryTitleAt", rank)} already.\n"); return false; }
+        if (held != rank - 1 && held > 0) { Write("That has changed since you looked. Type {cmd}ranks{/} again.\n"); return false; }
+        CmdTrain(parts[0]); // every check, the gold and the change to the character are train's own
+        return who.Call<int>("QuerySkillRank", parts[0]) >= rank;
     }
 
     private bool CmdTrain(string args)

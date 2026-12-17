@@ -525,7 +525,7 @@ To place it, give the first room `AddSpawn("/domains/example/ranger");`.
 
 ### A shopkeeper
 
-`AddStock(path, price)` is always on sale; `AddRareStock(path, price, percent)` is rolled when the shopkeeper is created and again at each reset of its room. Players use `browse`, `buy`, `sell` (pays half the item's `Value`; refuses items worth nothing and quest items) and `value`. Shopkeepers are `Npc`s, so they can also chat. Put one in a room with `AddSpawn`.
+`AddStock(path, price)` is always on sale; `AddRareStock(path, price, percent)` is rolled when the shopkeeper is created and again at each reset of its room. Players use `browse` (a numbered list: type the number twice to buy that thing, as `buy NAME` does; see "Offering a choice"), `buy`, `sell` (pays half the item's `Value`; refuses items worth nothing and quest items) and `value`. Shopkeepers are `Npc`s, so they can also chat. Put one in a room with `AddSpawn`.
 
 ```csharp
 // File: /domains/example/shopkeeper.cs
@@ -1010,6 +1010,49 @@ var sent = LoadObject("/secure/gmcp").Call<bool>("Content", player, "Hand", data
 ```
 
 The data is plain: strings, `int`, `long`, `double`, `bool`, `null`, and `List<object?>` and `Dictionary<string, object?>` of those; the driver writes the JSON. The domain comes from the object that calls, never from an argument, so content can send neither the engine's packages (`Char`, `Room`, `Comm`, `Core`) nor another domain's. It reaches only a player in the calling object's room (in the room itself, or carrying the object). Limits: 8 KB of data once encoded, lists and maps six deep, 1,000 values; at most ten content packages a second to one player, from all content together, and **the rest of that second is dropped without a word** (send the whole state, not a stream of changes). A client gets content packages only if it asked for `Game` (`Core.Supports.Set ["Game 1", ...]`) or sent no list at all. In your workshop the same code sends under the name of its directory (`/wiz/<you>/parlour/` sends `Game.Parlour.<Name>`, as it will once published) and reaches only you, in your own workshop.
+
+## Offering a choice
+
+`/secure/picker` shows a player one numbered list and takes the answer, so that every choice in the game looks and works the same (a shop's `browse` and a trainer's `ranks` use it). While a list is open the player's bare numbers, `help N` and `cancel` belong to it; every other command runs as usual and leaves the list open. Numbers only: letters are commands.
+
+```
+A choice. Choose one:
+  1. First option     One line about it.
+  2. Second option    One line about it.
+Type a number to choose, or help 1 or help 2 to read more. cancel closes this.
+```
+
+Your code (any object in the game's own trees, not a wizard's sandbox) opens one with a single call, and the picker later calls a public function of the same object with the player and the id of the option:
+
+```csharp
+var picker = LoadObject("/secure/picker");
+var options = new List<Dictionary<string, object?>>
+{
+    //                         id        label    one line        longer help (or "")   confirms  what it costs (or "")
+    picker.Call<Dictionary<string, object?>>("MakeOption", "stone", "Stone", "Heavy and slow.", "Stone armour turns blows but tires you.", false, "")!,
+    picker.Call<Dictionary<string, object?>>("MakeOption", "glass", "Glass", "Light and brittle.", "", true, "It costs 50 gold")!,
+};
+//                                  player  title            options  function    room (or null)  said when it closes unanswered
+picker.Call<bool>("Open", player, "A choice of skin.", options, nameof(Chosen), Environment(player), "The mason stops waiting.");
+
+public bool Chosen(ObjectRef player, string id)
+{
+    var from = PreviousObject();                                             // only the picker may call this
+    if (from == null || from.IsClone || from.ProgramPath != "/secure/picker") return false;
+    // ... do it. true: chosen, the list closes. false: refused (say why): the list stays open.
+    return true;
+}
+```
+
+- A title that does not end in a colon gets " Choose one:" added. An option may also carry `["detail"]`, lines shown under it in the list (a trainer's requirements).
+- `Open` returns false, showing nothing, when it is refused: the caller is not trusted, the player is a creature or not in play, there are no options or more than 40, two options share an id, or the room is not the player's. Show the plain text instead, as the shop does.
+- An option that confirms is taken only when its number is typed a second time ("You have chosen X. {cost}. Type N again to confirm, or another number to change your mind."); a different number moves the pending choice.
+- One list is open per player: opening another closes the first. A list closes when an option is taken, on `cancel`, after `PickerIdle` seconds (120) without an answer, when the player quits or loses the link, and, if you gave a room, when the player leaves it. The line you gave is said after the idle time or on leaving the room.
+- Only the object that opened a list is called back; check in that function that the picker is calling.
+- `choices` lists what a character has waiting and opens the first. Register a waiting choice with `picker.Call<bool>("Register", player, id, nameof(Reopen))`: `Reopen(ObjectRef player, string id)` opens its list again and returns true, or returns false when it is no longer waiting. A waiting choice survives its list closing or being replaced; it is kept in memory only, so register it again at login.
+- A wizard's own object may offer a list only to that wizard, in their workshop.
+- Clients get `Client.Choice` (`id`, `title`, `options`: `n`, `label`, `line`, `confirm`, `help`) when a list opens and `Client.Choice.Close` (`id`, `reason`: `taken`, `cancelled`, `idle`, `left` or `replaced`) when it closes; list `Client.Choice 1` in `Core.Supports.Set` to get them.
+- A table or room that binds a bare number as its own verb is tried before the picker (the picker's numbers are bound at login, the oldest), and a handler that answers false for a player who is not at the table lets the number reach the picker.
 
 ## A card table
 
