@@ -1568,10 +1568,22 @@ def lint_skill_data(lib, everything, report):
                 and not any(is_id(toks[k], "NeedsItemText") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))):
             report(p, 26, WARN, "ConsumesItem has no NeedsItemText: the refusal cannot name the item")
         for k in range(len(toks)):
-            if is_id(toks[k], "Element") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None:
+            for field in ("Element", "BonusElement"):
+                if is_id(toks[k], field) and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None:
+                    word = toks[k + 2][1].raw
+                    if word != "" and (word not in reg[0].get("element", (0, 0, 0, []))[3] or not reg[0]["element"][1]):
+                        report(p, 26, ERROR, f'{field} "{word}" is not an element a rule reads (the active element tags of /secure/tags: {" ".join(reg[0].get("element", (0, 0, 0, []))[3])})')
+            if is_id(toks[k], "BonusTag") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None and toks[k + 2][1].raw != "":
                 word = toks[k + 2][1].raw
-                if word != "" and (word not in reg[0].get("element", (0, 0, 0, []))[3] or not reg[0]["element"][1]):
-                    report(p, 26, ERROR, f'Element "{word}" is not an element a rule reads (the active element tags of /secure/tags: {" ".join(reg[0].get("element", (0, 0, 0, []))[3])})')
+                f = family_of(reg, word)
+                if f is None:
+                    report(p, 26, ERROR, f'BonusTag "{word}" is not registered in /secure/tags')
+                elif not reg[0][f][1]:
+                    report(p, 26, ERROR, f'BonusTag "{word}" is reserved: no rule reads it yet')
+        for field in ("BonusDamage", "BonusVsAmount"):
+            for n in assigned_numbers(toks, field):
+                if n != int(n) or not 1 <= n <= 500:
+                    report(p, 26, ERROR, f"{field} {n:g} is not a whole number from 1 to 500")
         for key, value in mod_assignments(toks):
             if key == "glancing" and not (1 <= value <= 100):
                 report(p, 26, ERROR, f'Mods["glancing"] = {value:g}: a percent from 1 to 100')

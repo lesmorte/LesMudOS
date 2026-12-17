@@ -89,6 +89,10 @@ public abstract class Skill : MudObject
     /// carries it as the damage's kind, which the target's code can read (Living.OnDamaged, QueryLastDamageKind); a spell passes it to TakeDamage and AddTickEffect itself
     /// (QueryElement). Nothing else changes: no creature has a weakness or a resistance to it.</summary>
     protected string Element = "";
+    /// <summary>A fixed amount added to the weapon blow of an attack skill (BonusDamage), with its own element (BonusElement, used when Element is empty), and a different
+    /// amount against targets that carry the tag BonusTag (BonusVsAmount). 0 and "": none.</summary>
+    protected int BonusDamage, BonusVsAmount;
+    protected string BonusElement = "", BonusTag = "";
     /// <summary>
     /// The opener's cap as data (what Aimed Shot overrides QueryOpenerCapPercent to say): the blow that starts the fight deals at most
     /// OpenerCapBase + OpenerCapPerLevel x d percent of the target's maximum Vitality (d: the user's level less the target's), never less than OpenerCapFloor
@@ -261,6 +265,10 @@ public abstract class Skill : MudObject
     public string QueryConsumesItem() => ConsumesItem;
     public bool QueryFromHidingOnly() => FromHidingOnly;
     public string QueryElement() => Element;
+    public int QueryBonusDamage() => BonusDamage;
+    public int QueryBonusVsAmount() => BonusVsAmount;
+    public string QueryBonusElement() => BonusElement;
+    public string QueryBonusTag() => BonusTag;
 
     /// <summary>The damage factor when the attack starts the fight from hiding (the "ambush" Effect: Precision Strike), or 0 if it has no such bonus.</summary>
     public double QueryAmbushFactorFor(ObjectRef? user) => RankValue("ambush", RankOf(user));

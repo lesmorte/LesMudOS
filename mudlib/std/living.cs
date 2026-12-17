@@ -60,6 +60,9 @@ public class CombatAction
     public double LowShare, LowFactor = 1.0;
     /// <summary>The element of the skill's damage ("fire", "frost", "shock", "holy", "shadow"), "" for none. The target's code sees it as the damage's kind; nothing else changes.</summary>
     public string Element = "";
+    /// <summary>A fixed amount added to the weapon's blow, and the amount instead against a target carrying BonusTag (BonusVsAmount). Its element, when the skill has none of its own, is Element.</summary>
+    public int BonusDamage, BonusVsAmount;
+    public string BonusTag = "";
     /// <summary>The id of an item the skill uses up when it begins ("" for none).</summary>
     public string ConsumeItem = "";
 }
@@ -1901,7 +1904,12 @@ public abstract class Living : Thing
         // 3. Damage: the roll, flat bonuses, the creature's own rule, the action's multipliers.
         var low = QueryDamageMin();
         var high = Math.Max(low, QueryDamageMax());
-        var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage"))));
+        // A skill may add a fixed amount to the weapon's blow (a different one against targets with a tag), and a trait may add one while a named effect is on the user
+        // (the mod "damage_while_EFFECTID"). Both are part of the roll, so Physical Power scales them with the rest.
+        var flat = action.BonusDamage;
+        if (action.BonusTag != "" && (target.Call<List<string>>("QueryTags") ?? new List<string>()).Contains(action.BonusTag)) flat = action.BonusVsAmount;
+        foreach (var live in LiveEffects()) flat += (int)Math.Round(QueryMod("damage_while_" + live.Id));
+        var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage")) + flat));
         damage = Math.Max(1, ModifyDamage(damage, target)) * Math.Max(1, action.DamageMultiplier);
         // Against a target below a share of its Vitality a skill may have another factor (replacing its ordinary one).
         var factor = action.DamageFactor;
@@ -2416,7 +2424,7 @@ public abstract class Living : Thing
             ToHitBonus = skill.Call<int>("QueryToHitBonusFor", Self), CritChance = skill.Call<int>("QueryCritChanceFor", Self),
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
             Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
-            Element = skill.Call<string>("QueryElement") ?? "", LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
+            Element = skill.Call<string>("QueryElement") is { Length: > 0 } el ? el : skill.Call<string>("QueryBonusElement") ?? "", BonusDamage = skill.Call<int>("QueryBonusDamage"), BonusVsAmount = skill.Call<int>("QueryBonusVsAmount"), BonusTag = skill.Call<string>("QueryBonusTag") ?? "", LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
             WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.

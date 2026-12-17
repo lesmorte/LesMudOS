@@ -1669,6 +1669,33 @@ public abstract class Adventurer : QuestJournal
         return true;
     }
 
+    /// <summary>
+    /// Forgetting (a skill that lets a fighter slip out of sight, from trusted game code; not a player's own call). Each enemy in the room rolls the sneak notice roll, as an
+    /// aggressive creature does for a sneaking character: one that does not notice (a creature tagged boss always does) forgets the character. The two leave each other's
+    /// fight lists, the creature is among those that have not noticed them again, and the character is told. When no enemy is left the character is hidden (sneaking) and the fight
+    /// is over for them. Returns the creatures that forgot, in the order of the fight; empty if none, or if the caller is not trusted.
+    /// </summary>
+    public List<ObjectRef> SlipAway()
+    {
+        var caller = PreviousObject();
+        var gone = new List<ObjectRef>();
+        if (caller == null || caller == Self || !TrustedCaller(caller) || RestrictedCaller() != null || Dead || Environment() == null) return gone;
+        SyncSneakRoom();
+        var room = Environment();
+        foreach (var enemy in Enemies().Where(e => Environment(e) == room && e.Call<bool>("IsMonster")).ToList())
+        {
+            if (enemy.Call<bool>("HasTag", "boss") || NoticeRoll(enemy, false)) continue;
+            ForgetEnemy(enemy);
+            if (enemy.IsAlive) enemy.Call("ForgetEnemy", Self);
+            spotters.Remove(enemy);
+            if (!unaware.Contains(enemy)) unaware.Add(enemy);
+            gone.Add(enemy);
+            Tell($"{Cap(enemy.Call<string>("QueryLabel") ?? "it")} loses sight of you.\n");
+        }
+        if (gone.Count > 0 && !QueryInCombat()) { sneaking = true; ArmSneakBeat(); }
+        return gone;
+    }
+
     /// <summary>The character did something loud: sneaking ends, and every creature that had not noticed them now has.</summary>
     protected void EndSneakLoud()
     {
