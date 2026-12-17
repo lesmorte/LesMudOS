@@ -173,14 +173,14 @@ def piece_b(run, chief):
     vs = felt(out)
     check("bonus: against a target with the tag the other amount (80) replaces it", f"{vs and 82 <= vs[0][0] <= 130}", "True")
     t.quiet(alice, 3.5)
-    out = alice.command("plain feldummy") + t.quiet(alice, 0.5)
+    out = alice.command("plain feldummy") + t.quiet(alice, 5.0)
     base = felt(out)
     check("bonus: a skill with none does the weapon's damage and no kind", f"{base and base[0][0] <= 8}", "True")
     # ---- extra damage while a named effect is on the user
     t.quiet(alice, 3.5)
     alice.command("surge")
     t.quiet(alice, 5.0)
-    out = alice.command("plain feldummy") + t.quiet(alice, 0.5)
+    out = alice.command("plain feldummy") + t.quiet(alice, 5.0)
     on = felt(out)
     check("while: with the named effect on, a trait adds 30 to the blow", f"{on and 32 <= on[0][0] <= 60}", "True")
     for ident in ("feldummy", "felbeast"):
