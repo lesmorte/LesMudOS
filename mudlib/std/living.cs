@@ -813,6 +813,18 @@ public abstract class Living : Thing
 
     public void RemoveEffect(string id) => effects.Remove(id);
 
+    /// <summary>
+    /// End every running effect of a skill: the effect whose id is the skill's id and those whose ids begin with the skill's id and a dot ("guard.ward"),
+    /// whatever kind (a timed effect, a tick, a one-shot). Returns how many were ended. Only trusted code may (a fork changed by a trainer calls it).
+    /// </summary>
+    public int EndEffectsOf(string skillId)
+    {
+        if (string.IsNullOrEmpty(skillId) || !TrustedEffectCaller()) return 0;
+        var gone = effects.Keys.Where(k => k == skillId || k.StartsWith(skillId + ".", StringComparison.Ordinal)).ToList();
+        foreach (var k in gone) effects.Remove(k);
+        return gone.Count;
+    }
+
     // ---- Effects that tick (damage or healing over time) ----
 
     private int tickGeneration;
@@ -2028,7 +2040,7 @@ public abstract class Living : Thing
     /// May the caller bind this creature? A real creature only by real code in a trusted tree with no restricted code anywhere on the stack; a workshop's
     /// creature also by an object of the same workshop (a wizard may try the effects on its own objects, and never on a real creature or a player).
     /// </summary>
-    private bool TrustedEffectCaller()
+    protected bool TrustedEffectCaller()
     {
         var caller = PreviousObject();
         if (caller == null || !caller.IsAlive) return false;

@@ -1498,6 +1498,45 @@ def effect_numbers(toks, key):
     return found
 
 
+def lint_forks(lib, everything, report):
+    """
+    Check 27: a class file's forks (Fork("id", level, "first", "second")). Both sides are skill or trait files in /skills, and are two different ones; the level is a
+    whole number from 1 to 100; a fork's id is unique among all the class files; and a side is given by the fork alone: it is not also in Skills.Add, Traits.Add,
+    SkillAt or TraitAt of any class (it would be had without the choice).
+    """
+    seen = {}
+    given = set()
+    forks = []
+    for p in everything:
+        if not p.startswith("/classes/"):
+            continue
+        toks = lib.source(p).toks
+        for k in range(len(toks)):
+            if is_id(toks[k], "Fork") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and is_op(at(toks, k + 3), ","):
+                forks.append((p, k, toks))
+            if (is_id(toks[k], "Add") or is_id(toks[k], "SkillAt") or is_id(toks[k], "TraitAt")) and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)):
+                given.add(toks[k + 2][1].raw)
+    for p, k, toks in forks:
+        fid = toks[k + 2][1].raw
+        level = at(toks, k + 4)
+        if fid in seen:
+            report(p, 27, ERROR, f'Fork "{fid}" is also declared in {seen[fid]}: fork ids are unique')
+        seen[fid] = p
+        if level[0] != "num" or float(level[1]) != int(float(level[1])) or not 1 <= float(level[1]) <= 100:
+            report(p, 27, ERROR, f'Fork "{fid}": the level must be a whole number from 1 to 100')
+        sides = [toks[j + 0][1].raw for j in (k + 6, k + 8) if is_str(at(toks, j))] if is_op(at(toks, k + 5), ",") and is_op(at(toks, k + 7), ",") else []
+        if len(sides) != 2:
+            report(p, 27, ERROR, f'Fork "{fid}": give the id, the level and the two sides as plain literals')
+            continue
+        if sides[0] == sides[1]:
+            report(p, 27, ERROR, f'Fork "{fid}": the two sides are the same')
+        for side in sides:
+            if f"/skills/{side}" not in everything:
+                report(p, 27, ERROR, f'Fork "{fid}": there is no /skills/{side}')
+            if side in given:
+                report(p, 27, ERROR, f'Fork "{fid}": {side} is also given outright (Skills, Traits, SkillAt or TraitAt) so it would be had without the choice')
+
+
 def lint_skill_data(lib, everything, report):
     """
     Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20; AfterMissSeconds from 1 to 60; the opener's cap
@@ -1732,6 +1771,7 @@ def run(root, flt, extra=()):
     lint_reactions(lib, everything, report)
     lint_blow_words(lib, everything, report)
     lint_skill_data(lib, everything, report)
+    lint_forks(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)

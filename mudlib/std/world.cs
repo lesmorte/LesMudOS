@@ -81,6 +81,12 @@ public class World : MudObject
     /// <summary>What reaching a level does to Vitality: "full" (the maximum) or "next_half" (half the new maximum rounded up if below it, else the maximum). Once an award.</summary>
     protected string LevelHeal = "full";
 
+    /// <summary>
+    /// What a player is told, under a fork's two options, when one is chosen and has to be typed twice ("{name}" is the option's name): the world's own price
+    /// of the choice. Empty: a plain reminder that only one of the two can be had.
+    /// </summary>
+    protected string ForkCostText = "";
+
     private static int[] ValidTable(int[] table)
     {
         if (table == null || table.Length != 9 || table[0] <= 0) return new int[0];
@@ -92,6 +98,7 @@ public class World : MudObject
     public int QueryXpTableVersion() => Math.Max(1, XpTableVersion);
     public int[] QueryPreviousXpTable() => ValidTable(PreviousXpTable);
     public string QueryXpRescaleText() => XpRescaleText.EndsWith("\n") ? XpRescaleText : XpRescaleText + "\n";
+    public string QueryForkCostText(string name) => (ForkCostText == "" ? "You may take only one of the two" : ForkCostText).Replace("{name}", name ?? "");
     public string QueryLevelHeal() => LevelHeal == "next_half" ? "next_half" : "full";
 
     public string QueryGameName() => GameName;

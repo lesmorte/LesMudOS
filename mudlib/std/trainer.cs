@@ -159,6 +159,12 @@ public class Trainer : Shopkeeper
     /// <summary>The callings this trainer teaches, by id.</summary>
     public List<string> QueryRankCallings() => callings.Select(c => c.Calling).Distinct().ToList();
 
+    private bool IsForkSide(string calling, string skillId)
+    {
+        var cls = ClassFile(calling);
+        return cls != null && (cls.Call<List<string>>("QueryForks") ?? new List<string>()).Any(f => cls.Call<string>("QueryForkFirst", f) == skillId || cls.Call<string>("QueryForkSecond", f) == skillId);
+    }
+
     private string CallingName(string id) => ClassFile(id)?.Call<string>("QueryClassName") ?? char.ToUpper(id[0]) + id.Substring(1);
 
     private static string Plural(string calling) => calling.EndsWith("y") ? calling.Substring(0, calling.Length - 1) + "ies" : calling + "s";
@@ -170,6 +176,10 @@ public class Trainer : Shopkeeper
         foreach (var (c, from, to) in callings.Where(c => c.Calling == calling))
         {
             var skills = ClassFile(c)?.Call<List<string>>("QuerySkills") ?? new List<string>();
+            // The sides of the class's forks too; a side the customer has not taken is left out of what they are shown (CmdRanks, CmdTrain).
+            foreach (var fid in ClassFile(c)?.Call<List<string>>("QueryForks") ?? new List<string>())
+                foreach (var side in new[] { ClassFile(c)!.Call<string>("QueryForkFirst", fid), ClassFile(c)!.Call<string>("QueryForkSecond", fid) })
+                    if (!skills.Contains(side)) skills.Add(side);
             foreach (var id in skills)
             {
                 var skill = SkillFile(id);
@@ -238,6 +248,7 @@ public class Trainer : Shopkeeper
             var skill = SkillFile(o.Skill);
             if (skill == null) continue;
             var held = who.Call<int>("QuerySkillRank", o.Skill);
+            if (held < 1 && IsForkSide(calling, o.Skill)) continue; // the other side of a fork is not shown to someone who took the first
             Ranks.Call<bool>("RecordIfMet", who, o.Skill, o.Rank, o.Requirements);
             var state = Ranks.Call<List<string>>("OfferState", who, Self.ProgramPath, o.Skill, o.Rank, o.Requirements) ?? new List<string>();
             var allMet = state.All(l => l.StartsWith("1|"));

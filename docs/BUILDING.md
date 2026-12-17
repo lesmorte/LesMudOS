@@ -1402,6 +1402,25 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 | `block_stagger = 3` | an attacker whose blow was blocked by the bearer is staggered that many seconds |
 | `damage_vs_TAG = 25` | percent more damage against creatures carrying the registered, active tag `TAG` (sums over its tags) |
 
+**Forks.** A class file may offer a choice of two. `Fork("duel", 4, "first_skill", "second_skill")` in the class's `Create()`: at level 4 the character may take ONE of the two (either side may be a skill, a spell or a trait, and the two need not be of one kind). `TraitAt("trait_id", 8)` is the trait's own `SkillAt`: a trait that waits for a level.
+
+- A fork's id is its own and unique among all class files. The sides are given by the fork alone: do not also list them in `Skills`, `Traits`, `SkillAt` or `TraitAt` (lint check 27 says so, and also checks that both sides exist in `/skills`, are two different ones, and that the level is a whole number from 1 to 100).
+- Until the character chooses, neither side is had (no command, no trait modifiers, no rank to buy). The choice is saved on the character, and a side the class stops offering is read as no choice.
+- The choice is offered through `/secure/picker` as a list of the two with a confirmation: a number, then the same number again. The line under the choice, "It costs..." for a trainer's ranks, is the world's for a fork: `ForkCostText` in the world config (`{name}` is the option's name; the default is a plain reminder that only one of the two can be had).
+- A fork that is open is a waiting choice, so `choices` opens (or reopens) it; it is registered again at every login. It is announced once, at the level-up that opens it, in one line ("You have a choice to make: type `choices`"), and `score` and `skills` show it as waiting until it is taken.
+- `skills` also lists a "Still to come" block: the nearest level above the character's at which a class gives anything (a skill, a trait or a fork, the last as "a choice between A and B").
+- A trainer of ranks (`TeachCalling`) also offers the ranks of the sides of its calling's forks, but shows a side only to a character who took it.
+- **Changing a fork** is trusted code's alone (a trainer or a quest, in `/domains`, `/std`, `/classes` and the like; never a wizard's own object or a player): `int bought = player.Call<int>("ChangeFork", "duel", "second_skill")`. The side given up is removed, any effect of it that is running is ended (`EndEffectsOf`: the effects whose id is the skill's id, or begins with the skill's id and a dot, such as `first_skill.ward`; name the effects of a skill that way), its bought ranks are dropped and their number (the ranks above I) is returned so that the game can refund them, and the other side is given. It returns -1 and changes nothing when the fork does not exist or nothing was chosen at it, when the new side is not the other one, or when the caller is not trusted.
+
+```
+        // /classes/scout.cs
+        Fork("duel", 4, "pin_down", "slip_away");
+        TraitAt("steady_hand", 8);
+        // a world's trainer, refunding the ranks it sold
+        var ranks = who.Call<int>("ChangeFork", "duel", "slip_away");
+        if (ranks > 0) who.Call("AddGold", ranks * 40);
+```
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
