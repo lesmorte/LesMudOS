@@ -398,6 +398,35 @@ public abstract class Room : MudObject
 
     public bool QuerySafe() => Safe;
 
+    private double restBoost = 1.0;
+    private long restBoostUntil;
+    private static readonly string[] RestTrees = { "/std/", "/secure/", "/domains/", "/classes/", "/skills/", "/events/" };
+
+    /// <summary>
+    /// A timed rest-speed factor for this room: everyone who rests here rests that many times faster again (1.5 is half again as fast) for that many seconds
+    /// (1 to 3600; a factor above 1 and up to 5). One at a time: a weaker one than the one running is refused (false), an equal one only extends it, a stronger
+    /// one replaces it. Only trusted game code may (a skill of /skills, an object of /domains); nothing is saved.
+    /// </summary>
+    public bool SetRestBoost(double factor, int seconds)
+    {
+        var caller = PreviousObject();
+        if (caller == null || !caller.IsAlive || caller.Domain != "" || RestrictedCaller() != null || !RestTrees.Any(t => caller.ProgramPath.StartsWith(t, StringComparison.Ordinal))) return false;
+        if (!(factor > 1.0 && factor <= 5.0) || seconds < 1 || seconds > 3600) return false;
+        var now = TimeMs();
+        var running = restBoostUntil > now;
+        if (running && factor < restBoost) return false;
+        var until = now + seconds * 1000L;
+        restBoostUntil = running && factor == restBoost ? Math.Max(until, restBoostUntil) : until;
+        restBoost = factor;
+        return true;
+    }
+
+    /// <summary>The rest-speed factor of this room now: 1.0 for none.</summary>
+    public double QueryRestBoost() => restBoostUntil > TimeMs() ? restBoost : 1.0;
+
+    /// <summary>Whole seconds left on the room's rest boost; 0 for none.</summary>
+    public int QueryRestBoostLeft() => restBoostUntil > TimeMs() ? (int)((restBoostUntil - TimeMs() + 999) / 1000) : 0;
+
     public bool QueryNoWander() => NoWander;
 
     /// <summary>No wandering creature leaves by this exit. Call it in Create().</summary>

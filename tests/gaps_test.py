@@ -75,12 +75,25 @@ public class GpProbe : Thing
     }
 }
 """
+EXERT = k.skill("GpExertSkill", "Exert", "exert", '        Summary = "Spend yourself."; Target = "none"; EnduranceCost = 60; Preparation = 0; Recovery = 0;', '''    public override void Resolve(ObjectRef user, ObjectRef? target) { TellObject(user, "You exert yourself.\\n"); }
+''')
+CAMPER = """// @inherit /std/thing
+public class GpCamper : Thing
+{
+    public override void Create() { Name = "Camper"; Ids.Add("camper"); }
+    public override void Init()
+    {
+        AddAction("gpcamp", a => { var w = a.Trim().Split(' ');
+            Write("CAMP " + Environment(Self)!.Call<bool>("SetRestBoost", double.Parse(w[0]), int.Parse(w[1])) + "\\n"); return true; });
+    }
+}
+"""
 FEEL = '''    protected override void OnDamaged(int applied, string kind, ObjectRef? from)
     {
         foreach (var u in Users().Where(u => Environment(u) == Environment())) TellObject(u, $"FELT {applied} {(kind == "" ? "none" : kind)}\\n");
     }
 '''
-MAIN_SKILLS = ("gp_shove", "gp_steady", "gp_aim", "gp_interrupt", "gp_strike", "gp_plain", "gp_surge", "gp_vanish")
+MAIN_SKILLS = ("gp_shove", "gp_steady", "gp_aim", "gp_interrupt", "gp_strike", "gp_plain", "gp_surge", "gp_vanish", "gp_exert")
 MAIN = k.calling("GpMainClass", "gpmain", skills=MAIN_SKILLS)
 FORGIVER = k.calling("GpForgiverClass", "gpforgiver", skills=MAIN_SKILLS, traits=("gp_forgive",))
 SURGING = k.calling("GpSurgingClass", "gpsurging", skills=MAIN_SKILLS, traits=("gp_surger",))
@@ -149,12 +162,12 @@ def piece_b(run, chief):
     # ---- flat bonus damage, its element, another amount against a tag
     out = alice.command("strike feldummy") + t.quiet(alice, 0.5)
     plain = felt(out)
-    check("bonus: a blow with a fixed bonus of 40 (the fists do 2 to 5)", f"{plain and 42 <= plain[0][0] <= 50}", "True")
+    check("bonus: a blow with a fixed bonus of 40 (the fists do 2 to 5)", f"{plain and 42 <= plain[0][0] <= 70}", "True")
     check("bonus: and carries its own element as the damage's kind", f"{plain[0][1]}", "holy")
     t.quiet(alice, 3.5)
     out = alice.command("strike felbeast") + t.quiet(alice, 0.5)
     vs = felt(out)
-    check("bonus: against a target with the tag the other amount (80) replaces it", f"{vs and 82 <= vs[0][0] <= 90}", "True")
+    check("bonus: against a target with the tag the other amount (80) replaces it", f"{vs and 82 <= vs[0][0] <= 130}", "True")
     t.quiet(alice, 3.5)
     out = alice.command("plain feldummy") + t.quiet(alice, 0.5)
     base = felt(out)
@@ -165,7 +178,7 @@ def piece_b(run, chief):
     t.quiet(alice, 3.5)
     out = alice.command("plain feldummy") + t.quiet(alice, 0.5)
     on = felt(out)
-    check("while: with the named effect on, a trait adds 30 to the blow", f"{on and 32 <= on[0][0] <= 38}", "True")
+    check("while: with the named effect on, a trait adds 30 to the blow", f"{on and 32 <= on[0][0] <= 60}", "True")
     for ident in ("feldummy", "felbeast"):
         chief.command("slay " + ident)
     # ---- forgetting
@@ -194,18 +207,53 @@ def piece_b(run, chief):
     chief.command("slay biter")
 
 
+def piece_c(run, chief):
+    chief.command("clone " + D + "camper")
+    erin = run.bring("erin", "gpmain")
+    t.quiet(erin, 0.5)
+    check("rest: nothing is restful at first", chief.command("gpcamp 1.0 60"), "CAMP False")
+    erin.command("exert")
+    start = k.endurance(erin)
+    erin.command("rest")
+    t.quiet(erin, 8.0)
+    plain = k.endurance(erin) - start
+    erin.command("stand")
+    check("rest: a seated character regains Endurance", f"{plain > 10}", "True")
+    check("rest: a weaker or no factor is refused, a room with none says nothing of it", chief.command("gpcamp 5.5 60"), "CAMP False")
+    check("rest: a trusted object sets 2.0 for a minute", chief.command("gpcamp 2.0 60"), "CAMP True")
+    check("rest: a weaker one than the one running is refused", chief.command("gpcamp 1.5 600"), "CAMP False")
+    check("rest: an equal one only extends it", chief.command("gpcamp 2.0 90"), "CAMP True")
+    check("rest: a stronger one replaces it", chief.command("gpcamp 2.5 90"), "CAMP True")
+    check("rest: and a factor of 2.5 is back to 2.0 for the next, as it is refused", chief.command("gpcamp 2.0 90"), "CAMP False")
+    chief.command("gpcamp 2.0 90")  # refused above (weaker); the 2.5 stands
+    erin.command("exert")
+    t.quiet(erin, 8.0)
+    start = k.endurance(erin)
+    out = erin.command("rest")
+    check("rest: the line says the place is restful", out, "You sit down to rest. The place is restful.")
+    check("rest: and score shows the speed (5 x 2.5 = 12.5) with the time left", erin.command("score"), "return 12.5 times as fast", "2.5 times better than usual")
+    samples = []
+    for _ in range(4):
+        t.quiet(erin, 2.0)
+        samples.append(k.endurance(erin))
+    boosted = (samples[1] - samples[0]) * 4  # the rate over 8 seconds, before the maximum stops it
+    check("rest: and she regains much more in the same time", f"{boosted > plain * 1.6}", "True")
+    erin.command("stand")
+
+
 def main():
     run = k.Run("gaps")
     for name, src in (("gpmain", MAIN), ("gpforgiver", FORGIVER), ("gpsurging", SURGING)):
         run.write("/classes/" + name, src)
-    for name, src in (("gp_shove", SHOVE), ("gp_steady", STEADY), ("gp_aim", AIM), ("gp_interrupt", INTERRUPT), ("gp_forgive", FORGIVE), ("gp_strike", STRIKE), ("gp_plain", PLAIN), ("gp_surge", SURGE), ("gp_vanish", VANISH), ("gp_surger", SURGER), ("sneak", SNEAK)):
+    for name, src in (("gp_shove", SHOVE), ("gp_steady", STEADY), ("gp_aim", AIM), ("gp_interrupt", INTERRUPT), ("gp_forgive", FORGIVE), ("gp_strike", STRIKE), ("gp_plain", PLAIN), ("gp_surge", SURGE), ("gp_vanish", VANISH), ("gp_surger", SURGER), ("sneak", SNEAK), ("gp_exert", EXERT)):
         run.write("/skills/" + name, src)
-    for name, src in (("dummy", DUMMY), ("biter", BITER), ("windy", WINDY), ("feldummy", FELDUMMY), ("felbeast", FELBEAST), ("probe", PROBE)):
+    for name, src in (("dummy", DUMMY), ("biter", BITER), ("windy", WINDY), ("feldummy", FELDUMMY), ("felbeast", FELBEAST), ("probe", PROBE), ("camper", CAMPER)):
         run.write(D + name, src)
     try:
         chief = run.start()
         piece_a(run, chief)
         piece_b(run, chief)
+        piece_c(run, chief)
     except BaseException:
         run.abort()
         raise

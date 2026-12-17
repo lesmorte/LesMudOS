@@ -1444,7 +1444,7 @@ public abstract class Adventurer : QuestJournal
         restBeats = 0;
         if (QueryInCombat() || Vitality >= QueryMaxVitality()) { vitalityCarry = 0; return; }
         var room = Environment();
-        var restBoost = 1 + (RestFactor - 1) * seated / RegenBeats;
+        var restBoost = 1 + (EffectiveRestFactor() - 1) * seated / RegenBeats;
         vitalityCarry += QueryVitalityRegen() * (room != null && room.Call<bool>("QuerySafe") ? 3 : 1) * (1 + QueryMod("regen_out")) * restBoost;
         var whole = (int)Math.Floor(vitalityCarry + 1e-9);
         vitalityCarry -= whole;
@@ -1463,7 +1463,10 @@ public abstract class Adventurer : QuestJournal
         return resting;
     }
 
-    protected override double RegenStateFactor() => resting ? RestFactor : 1.0;
+    protected override double RegenStateFactor() => resting ? EffectiveRestFactor() : 1.0;
+
+    /// <summary>The rest factor here: RestFactor, times the room's own boost (Room.SetRestBoost) while it runs.</summary>
+    private double EffectiveRestFactor() => RestFactor * (Environment()?.Call<double>("QueryRestBoost") is > 1.0 and var boost ? boost : 1.0);
 
     protected override void BeforeSettle()
     {
@@ -1509,7 +1512,7 @@ public abstract class Adventurer : QuestJournal
         restRoom = room.Name;
         restedTold = false;
         restBeats = 0;
-        Write("You sit down to rest.\n");
+        Write("You sit down to rest." + (EffectiveRestFactor() > RestFactor ? " The place is restful." : "") + "\n");
         Say($"{Name} sits down to rest.\n");
         return true;
     }
@@ -2674,7 +2677,7 @@ public abstract class Adventurer : QuestJournal
         text.Append(sheet.Call<string>("Wrap", gear.Count == 0 ? "You have nothing equipped." : "Equipment: " + string.Join(", ", gear)));
         text.Append(sheet.Call<string>("Wrap", QuestLog()));
         if (WaitingForks().Count > 0) text.Append(sheet.Call<string>("Wrap", "A choice is waiting for you: {cmd}choices{/}."));
-        if (QueryResting()) text.Append(sheet.Call<string>("Wrap", $"You are resting: Vitality, Endurance and Focus return {RestFactor:0.#} times as fast. ({{cmd}}stand{{/}} to get up)"));
+        if (QueryResting()) text.Append(sheet.Call<string>("Wrap", $"You are resting: Vitality, Endurance and Focus return {EffectiveRestFactor():0.#} times as fast" + (EffectiveRestFactor() > RestFactor ? $" (the place is restful: {EffectiveRestFactor() / RestFactor:0.#} times better than usual, for {Environment()?.Call<int>("QueryRestBoostLeft")} more seconds)" : "") + ". ({cmd}stand{/} to get up)"));
         if (sneaking)
         {
             var sneakRank = Math.Max(1, QuerySkillRank("sneak"));
