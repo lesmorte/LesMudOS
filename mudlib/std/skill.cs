@@ -65,6 +65,13 @@ public abstract class Skill : MudObject
     /// {their} shield into {target}"). The sentence takes the usual suffixes (a critical hit, a block, the verbose damage note).
     /// </summary>
     protected List<string> BlowWords = new();
+    /// <summary>
+    /// The most enemies one use strikes (an attack skill) or may be applied to (a spell, through Living.TargetsForSkill): the named target first, then other
+    /// enemies in the room, those already fighting the user before those that are not, up to this many. Each has its own dodge, hit, critical and block
+    /// rolls and its own saving throw, and DamageFactor applies to each. A creature not yet in the fight joins it. Never a target the user may not fight.
+    /// 1 (the default) is the ordinary single target.
+    /// </summary>
+    protected int MaxTargets = 1;
 
     // ---- Ranks (docs/specs/skill-ranks.md) ----
     // Every active skill has ranks I, II, III ... The rank I numbers are the fields above (and Effect lines for numbers of the skill's
@@ -218,6 +225,9 @@ public abstract class Skill : MudObject
 
     /// <summary>The skill's own blow wording (see BlowWords): none, one entry for every rung, or four. A copy.</summary>
     public List<string> QueryBlowWords() => BlowWords.Count is 1 or 4 && BlowWords.All(w => w.Split('|').Length == 3) ? new List<string>(BlowWords) : new List<string>();
+
+    /// <summary>The most targets one use reaches (1: one).</summary>
+    public int QueryMaxTargets() => Math.Max(1, MaxTargets);
 
     /// <summary>Is this a reaction (used off the clock, with a wait of its own and the shared lock)?</summary>
     public bool QueryReaction() => Reaction;

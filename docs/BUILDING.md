@@ -1334,6 +1334,15 @@ Three more things a skill's data can say (docs/CLASS_SYSTEM.md section 14):
 
 The sentence is built as the ladder's is, so a critical hit, a block and the verbose damage note attach to it as ever. A skill that sets nothing, or sets a number of lines other than one or four, keeps the weapon's words. The lint (check 25) reports a count other than one or four and a line without three views. `tests/reaction_test.py` has a skill with one line and a skill with four.
 
+**Several targets.** `MaxTargets = 3;` in the skill's `Create()` makes an attack skill, a reaction or a spell reach up to that many enemies: the named target first, then other enemies in the room, those already fighting the user before those that are not, in the order they came. Each target has its own dodge, hit, critical and block rolls and its own saving throw (an `OnHit` or `OnMiss` rider runs once for each), `DamageFactor` applies to each, and a creature that was not in the fight joins it ("You attack X."). The engine never picks a target the user may not fight (`CanFight`: a Safe room, a peaceful or protected creature, another player for a player); a creature using the skill turns only on its enemies and on players. A creature in the room that melee is barred against is passed over. A skill that does its own work in `Resolve` (a spell) asks for the list:
+
+```
+        foreach (var each in user.Call<List<ObjectRef>>("TargetsForSkill", target) ?? new List<ObjectRef>())
+            ...   // its own dodge roll, damage and saving throw for each
+```
+
+Only the skill being resolved, from real code in a trusted tree, gets more than the one it named (a wizard's object is handed just that one and nobody joins a fight). The lint (check 26) wants a whole number from 1 to 20. `tests/targets_test.py` has a three-target skill, reaction and spell.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```

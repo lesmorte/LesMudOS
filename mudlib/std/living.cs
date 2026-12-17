@@ -54,6 +54,8 @@ public class CombatAction
     public bool Spoilable;
     /// <summary>The action is the opener (the shot that starts the fight at its opener factor): its skill may cap the damage (Aimed Shot, level-scaled).</summary>
     public bool Opener;
+    /// <summary>Enemies one use of an attack action strikes, the named target first (a skill's MaxTargets); 1: one.</summary>
+    public int MaxTargets = 1;
 }
 
 /// <summary>
@@ -1451,27 +1453,89 @@ public abstract class Living : Thing
             }
             if (action.Strike != "") TellRoom(room, $"{Cap(QueryLabel())} {action.Strike}\n");
             strikingSkill = action.Skill?.Call<string>("QueryId") ?? "";
+            strikingMax = action.MaxTargets;
             try
             {
-                for (var blow = 0; blow < Math.Max(1, action.Hits); blow++)
+                // Several targets: the named one first, then the others in order (each one's blows are made before the next one's).
+                var struck = new List<ObjectRef> { target! };
+                if (action.MaxTargets > 1) struck.AddRange(JoinExtraTargets(target!, action.MaxTargets));
+                foreach (var each in struck)
                 {
-                    if (blow > 0 && (!target!.IsAlive || target.Call<bool>("IsDead") || Environment(target) != room || Dead || !Self.IsAlive)) break;
-                    Attack(target!, action);
+                    if (each != target && (!each.IsAlive || each.Call<bool>("IsDead") || Environment(each) != room || Dead || !Self.IsAlive)) continue;
+                    if (each != target && ActionReach(action) == "melee")
+                    {
+                        if (QueryRestrainedFrom(each)) continue; // a bar on melee against this one: it is passed over
+                        each.Call("LapseRestraintFrom", Self);
+                    }
+                    for (var blow = 0; blow < Math.Max(1, action.Hits); blow++)
+                    {
+                        if (blow > 0 && (!each.IsAlive || each.Call<bool>("IsDead") || Environment(each) != room || Dead || !Self.IsAlive)) break;
+                        Attack(each, action);
+                    }
+                    if (Dead || !Self.IsAlive) break;
                 }
             }
-            finally { strikingSkill = ""; }
+            finally { strikingSkill = ""; strikingMax = 1; }
         }
         else if (action.Kind == "skill" && action.Skill != null && action.Skill.IsAlive)
         {
             strikingSkill = action.Skill.Call<string>("QueryId") ?? "";
+            strikingMax = action.MaxTargets;
             try { action.Skill.Call("Resolve", Self, present ? target : null); }
-            finally { strikingSkill = ""; }
+            finally { strikingSkill = ""; strikingMax = 1; }
         }
         else Special(action, present ? target : null);
         if (!Dead && Self.IsAlive) PruneEnemies();
     }
 
     private string strikingSkill = "";
+    private int strikingMax = 1;
+
+    // ---- Several targets (a skill's MaxTargets) ----
+
+    /// <summary>
+    /// The other enemies a skill with several targets reaches after the named one, up to max in all: enemies already fighting this creature first, in the
+    /// order they joined, then any other creature in the room that it may fight (CanFight: no Safe room, no protected or peaceful creature, no player for
+    /// a player). A creature acting does not turn on other creatures that are not already its enemies, only on players. Nothing is changed.
+    /// </summary>
+    private List<ObjectRef> ExtraTargets(ObjectRef primary, int max)
+    {
+        var list = new List<ObjectRef>();
+        var room = Environment();
+        if (room == null || max <= 1) return list;
+        bool Fits(ObjectRef e) => e != Self && e != primary && e.IsAlive && !list.Contains(e) && e.Call<bool>("IsCreature") && Environment(e) == room && CanFight(e) == null;
+        foreach (var e in Enemies())
+            if (list.Count < max - 1 && Fits(e)) list.Add(e);
+        if (list.Count < max - 1)
+            foreach (var e in AllInventory(room))
+                if (list.Count < max - 1 && Fits(e) && (IsPlayerCharacter() || e.Call<bool>("IsPlayerCharacter"))) list.Add(e);
+        return list;
+    }
+
+    /// <summary>The extra targets, each made an enemy now if it was not one (it joins the fight: "You attack X."), in order.</summary>
+    private List<ObjectRef> JoinExtraTargets(ObjectRef primary, int max)
+    {
+        var extras = ExtraTargets(primary, max);
+        foreach (var e in extras)
+            if (!enemies.Contains(e)) BeginFight(e, false, false);
+        return extras.Where(e => e.IsAlive && !e.Call<bool>("IsDead")).ToList();
+    }
+
+    /// <summary>
+    /// For a spell or other skill that does its own work in Resolve: the targets of this use, the named one first and then up to MaxTargets - 1 others as
+    /// above (each not yet fighting this creature joins the fight). Only the skill being resolved may ask, from real code in a trusted tree; anyone
+    /// else, or a skill with no MaxTargets, gets the named target alone, or nothing if it is not present. Each target has its own rolls and saving throw: the skill makes them.
+    /// </summary>
+    public List<ObjectRef> TargetsForSkill(ObjectRef? primary)
+    {
+        var result = new List<ObjectRef>();
+        var caller = PreviousObject();
+        if (Dead || primary == null || !primary.IsAlive || primary.Call<bool>("IsDead") || Environment(primary) != Environment()) return result;
+        result.Add(primary);
+        if (strikingSkill == "" || strikingMax <= 1 || caller == null || !caller.IsAlive || caller.Call<string>("QueryId") != strikingSkill || !TrustedEffectCaller()) return result;
+        result.AddRange(JoinExtraTargets(primary, strikingMax));
+        return result;
+    }
 
     /// <summary>
     /// The skill whose blow or spell this creature is landing at this moment ("arcane_bolt"), or "" for a plain attack or anything else.
@@ -2028,7 +2092,7 @@ public abstract class Living : Thing
             Kind = isAttack ? "attack" : "skill", EnduranceCost = enduranceCost, FocusCost = focusCost,
             ToHitBonus = skill.Call<int>("QueryToHitBonusFor", Self), CritChance = skill.Call<int>("QueryCritChanceFor", Self),
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
-            Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill,
+            Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
             WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.

@@ -1463,6 +1463,29 @@ def lint_blow_words(lib, everything, report):
                 report(p, 25, ERROR, f'BlowWords line "{line[:50]}" does not have three views: "you view|target view|room view"')
 
 
+def assigned_numbers(toks, field):
+    """The numeric literals assigned to `field` in a token stream (Field = 3;): a list of floats. A non-literal right side is left out."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], field) and is_op(at(toks, k + 1), "="):
+            neg = is_op(at(toks, k + 2), "-")
+            tok = at(toks, k + 3 if neg else k + 2)
+            if tok[0] == "num":
+                found.append((-1 if neg else 1) * float(tok[1].rstrip("fFdDmM")))
+    return found
+
+
+def lint_skill_data(lib, everything, report):
+    """Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20."""
+    for p in everything:
+        if not p.startswith("/skills/"):
+            continue
+        toks = lib.source(p).toks
+        for n in assigned_numbers(toks, "MaxTargets"):
+            if n != int(n) or n < 1 or n > 20:
+                report(p, 26, ERROR, f"MaxTargets {n:g} is not a whole number from 1 to 20")
+
+
 def run(root, flt, extra=()):
     """Lint the mudlib at root. extra: more checks, each called as check(lib, everything, report) after the engine's own (a game's lint adds
     its own this way)."""
@@ -1652,6 +1675,7 @@ def run(root, flt, extra=()):
     lint_lore(lib, everything, report)
     lint_reactions(lib, everything, report)
     lint_blow_words(lib, everything, report)
+    lint_skill_data(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)
