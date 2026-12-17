@@ -71,6 +71,14 @@ public class TimedEffect
     public double SpeedFactor = 1.0;
     public int Absorb;
     public Dictionary<string, double> Mods = new();
+    /// <summary>A ticking effect: every TickSeconds the bearer regains (TickAmount above 0) or loses (below 0) that much Vitality, TicksLeft more times. 0: no tick.</summary>
+    public int TickSeconds, TickAmount, TicksLeft;
+    /// <summary>The creature that placed a ticking effect: credited with a death it causes.</summary>
+    public ObjectRef? TickFrom;
+    /// <summary>The line the bearer reads at each tick ("{name}" and "{amount}" filled in); "" for the default.</summary>
+    public string TickWording = "";
+    /// <summary>Which placing of the effect a pending tick belongs to (a replaced effect's ticks do nothing).</summary>
+    public int Generation;
 }
 
 /// <summary>
@@ -736,7 +744,7 @@ public abstract class Living : Thing
     {
         var now = TimeMs();
         foreach (var id in effects.Keys.ToList())
-            if (effects[id].Until <= now || (effects[id].Mods.Count == 0 && effects[id].Absorb <= 0 && Math.Abs(effects[id].SpeedFactor - 1.0) < 0.0001))
+            if ((effects[id].Until <= now && effects[id].TicksLeft <= 0) || (effects[id].Mods.Count == 0 && effects[id].Absorb <= 0 && Math.Abs(effects[id].SpeedFactor - 1.0) < 0.0001 && effects[id].TickSeconds <= 0))
                 effects.Remove(id);
         return effects.Values.ToList();
     }
@@ -779,6 +787,80 @@ public abstract class Living : Thing
     }
 
     public void RemoveEffect(string id) => effects.Remove(id);
+
+    // ---- Effects that tick (damage or healing over time) ----
+
+    private int tickGeneration;
+    private const int MaxTicks = 200, MaxTickAmount = 10000, MaxTickDuration = 3600;
+
+    /// <summary>
+    /// An effect that ticks: every tickSeconds the bearer loses (amount below 0) or regains (above 0) that much Vitality, for seconds in all (a whole number of
+    /// ticks: seconds / tickSeconds, the first after one tickSeconds). Damage goes through the normal damage path with armour NOT applied (an absorbing effect
+    /// still takes its share), and the one who placed it, from, is credited with the kill and its experience as for any other damage (it shares experience only
+    /// while in the room, alive and awake, as everyone does). A damage tick does nothing while the bearer stands in a Safe room, and a player's tick never
+    /// hurts another player. One effect to an id: a new one replaces the old. Healing over time of every kind (food, a skill) shares one slot: a new
+    /// healing effect replaces whatever healing effect the bearer has, whatever its id. Not saved; ends with the bearer's death. Only trusted code (a skill, an
+    /// item, a daemon of the game's own trees) may place one; false if it was refused or the numbers are out of range.
+    /// </summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from) =>
+        AddTickEffect(id, name, seconds, tickSeconds, amount, from, "");
+
+    /// <summary>As above, with the line the bearer reads at each tick: "{name}" and "{amount}" are filled in ("" for the default: "{name} soothes you. (+N Vitality)" or "{name} hurts you.").</summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording)
+    {
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || string.IsNullOrEmpty(id) || id.Length > 40 || (name ?? "").Length > 60 || (wording ?? "").Length > 200) return false;
+        if (amount == 0 || Math.Abs(amount) > MaxTickAmount || tickSeconds < 1 || seconds < tickSeconds || seconds > MaxTickDuration || seconds / tickSeconds > MaxTicks) return false;
+        if (amount < 0 && from != null && from != Self && from.IsAlive && from.Call<bool>("IsPlayerCharacter") && IsPlayerCharacter()) return false; // players do not fight each other
+        if (from != null && !from.IsAlive) from = null;
+        if (amount > 0) foreach (var other in effects.Values.Where(e => e.TickAmount > 0).Select(e => e.Id).ToList()) effects.Remove(other); // one healing slot
+        var effect = new TimedEffect
+        {
+            Id = id, Name = name ?? id, Until = TimeMs() + (seconds / tickSeconds) * tickSeconds * 1000L, TickSeconds = tickSeconds, TickAmount = amount,
+            TicksLeft = seconds / tickSeconds, TickFrom = from, TickWording = wording ?? "", Generation = ++tickGeneration,
+        };
+        effects[id] = effect;
+        var generation = effect.Generation;
+        CallOut(() => OnTickEffect(id, generation), tickSeconds);
+        return true;
+    }
+
+    /// <summary>Ticks the effect on this id has left (0 if none).</summary>
+    public int QueryTicksLeft(string id) => effects.TryGetValue(id ?? "", out var e) ? e.TicksLeft : 0;
+
+    private void OnTickEffect(string id, int generation)
+    {
+        if (Dead || !Self.IsAlive) return;
+        if (!effects.TryGetValue(id, out var effect) || effect.Generation != generation || effect.TicksLeft <= 0) return;
+        effect.TicksLeft--;
+        var name = Cap(effect.Name);
+        var from = effect.TickFrom != null && effect.TickFrom.IsAlive ? effect.TickFrom : null;
+        if (effect.TicksLeft <= 0) effects.Remove(id);
+        else CallOut(() => OnTickEffect(id, generation), effect.TickSeconds);
+        if (effect.TickAmount > 0)
+        {
+            var healed = Heal(effect.TickAmount);
+            if (healed > 0)
+            {
+                var line = effect.TickWording != "" ? effect.TickWording.Replace("{name}", name).Replace("{amount}", healed.ToString()) : $"{name} soothes you. (+{healed} Vitality)";
+                Tell(line + HealNote(healed) + "\n");
+            }
+            return;
+        }
+        if (Environment() is { } room && room.Call<bool>("QuerySafe")) return; // no damage in a place where nobody may be hurt
+        var applied = ApplyDamage(-effect.TickAmount, from);
+        if (applied >= 0)
+        {
+            var line = effect.TickWording != "" ? effect.TickWording.Replace("{name}", name).Replace("{amount}", applied.ToString()) : $"{name} hurts you.";
+            Tell(line + DamageNote(applied, false) + "\n");
+            if (from != null && from != Self && from.Call<string>("DamageNote", applied, true) is { Length: > 0 } dealt) TellObject(from, dealt.TrimStart() + "\n");
+        }
+        FinishDamage(from);
+    }
+
+    private void ClearTickEffects()
+    {
+        foreach (var id in effects.Where(kv => kv.Value.TickSeconds > 0).Select(kv => kv.Key).ToList()) effects.Remove(id);
+    }
 
     public bool QueryHasEffect(string id) => LiveEffects().Any(e => e.Id == id);
 
@@ -1140,7 +1222,7 @@ public abstract class Living : Thing
     protected void ClearHarmfulEffects()
     {
         foreach (var effect in LiveEffects())
-            if (effect.SpeedFactor > 1.0 + 0.0001 || effect.Mods.Values.Any(v => v < 0)) effects.Remove(effect.Id);
+            if (effect.SpeedFactor > 1.0 + 0.0001 || effect.Mods.Values.Any(v => v < 0) || effect.TickAmount < 0) effects.Remove(effect.Id);
         ClearFightBars();
         moveBarUntil = 0;
     }
@@ -1294,6 +1376,7 @@ public abstract class Living : Thing
         queued = null;
         readyAt = TimeMs();
         actionsTaken = 0;
+        ClearTickEffects(); // a burn or a healing does not outlast the death it follows
     }
 
     /// <summary>

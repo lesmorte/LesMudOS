@@ -1343,6 +1343,23 @@ The sentence is built as the ladder's is, so a critical hit, a block and the ver
 
 Only the skill being resolved, from real code in a trusted tree, gets more than the one it named (a wizard's object is handed just that one and nobody joins a fight). The lint (check 26) wants a whole number from 1 to 20. `tests/targets_test.py` has a three-target skill, reaction and spell.
 
+**Effects that tick** (damage or healing over time). `bearer.Call<bool>("AddTickEffect", id, name, seconds, tickSeconds, amount, from)`, from a skill, an item or a daemon of the game's own trees (never a wizard's object, and the call is refused for anyone else): every `tickSeconds` the bearer loses (`amount` below 0) or regains (above 0) that much Vitality, `seconds / tickSeconds` times, the first after one tick. It returns false for an amount of 0, no interval, an effect longer than an hour or of more than 200 ticks. An optional seventh argument is the line the bearer reads at each tick (`"{name} gnaws at you for {amount}."`).
+
+```
+// Path: /skills/ember.cs (shortened)
+    public override void Resolve(ObjectRef user, ObjectRef? target)
+    {
+        // 3 damage every 2 seconds for 12 seconds; `user` is credited with the kill
+        target!.Call<bool>("AddTickEffect", "ember", "Ember", 12, 2, -3, user);
+        // healing: user.Call<bool>("AddTickEffect", "mend", "Mending", 9, 3, user.Call<int>("ScaleHealing", 4), user);
+    }
+```
+
+- Damage goes through the normal damage path with armour not applied (an absorbing effect such as a ward still takes its share); `from`, the one who placed it, is the killer and shares the experience as for any damage (a player earns it while in the room, alive and awake, as ever). A damage tick is skipped while the bearer stands in a Safe room, and a player's damage over time never lands on another player (the call is refused).
+- One effect to an id: a new one replaces the old and restarts the clock. Different ids run side by side. **Healing over time of every kind shares one slot:** a new healing effect replaces whatever healing the bearer has, whatever its id (crafted food, `HealPerTick`, now goes through this call with the id `craft.heal`, and its lines are as they were).
+- It is shown in `score` and `stat` like any timed effect, ends at the bearer's death, is not saved, and a creature that recovers after a fight loses its damage effects with its other harmful ones. `RemoveEffect(id)` ends one early.
+- The healing, the damage and the lines are the skill's: scale the amount first (`ScaleHealing`, `ScaleSpellDamage`) as a spell does for a direct effect.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
