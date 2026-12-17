@@ -1676,6 +1676,7 @@ public abstract class Living : Thing
         if (prep > 0)
         {
             phase = "preparing";
+            spoilForgiven = 0;
             Schedule(resolveAt);
             return;
         }
@@ -1979,6 +1980,13 @@ public abstract class Living : Thing
     public bool Stagger(double seconds, ObjectRef? by)
     {
         if (Dead || !Self.IsAlive) return false;
+        // Stagger immunity (the mod stagger_immune, from a trait or a timed effect "stagger_immune=1"): nothing takes hold, and whoever tried is told.
+        if (QueryMod("stagger_immune") > 0)
+        {
+            if (by != null && by != Self && by.IsAlive) TellObject(by, $"{Cap(QueryLabel())} stands firm: the stagger does not take hold.\n");
+            Tell("You stand firm.\n");
+            return false;
+        }
         // Physical Resistance: a blow from another creature may fail to stagger.
         if (by != null && by != Self && RollPhysicalResistance())
         {
@@ -2008,6 +2016,8 @@ public abstract class Living : Thing
         return false;
     }
 
+    private int spoilForgiven; // blows forgiven in the preparation now under way (the mod spoil_forgive)
+
     /// <summary>
     /// Being hit spoils a shot being aimed: an action in its Preparation that its skill declares spoilable is cancelled, nothing of its cost
     /// comes back (unlike a stagger) and half its Recovery is still paid. Only the creature that landed the blow, an enemy of this one, may
@@ -2017,6 +2027,13 @@ public abstract class Living : Thing
     {
         if (Dead || !Self.IsAlive || by == Self || PreviousObject() != by || !by.IsAlive || !by.Call<bool>("IsCreature") || !enemies.Contains(by)) return false;
         if (phase != "preparing" || current == null || !current.Spoilable) return false;
+        // The mod spoil_forgive: that many blows per preparation do not spoil it (the first one that lands, with 1).
+        if (QueryMod("spoil_forgive") > spoilForgiven)
+        {
+            spoilForgiven++;
+            Tell($"The blow does not throw off your {current.Name.ToLowerInvariant()}.\n");
+            return false;
+        }
         var name = current.Name;
         var halfRecovery = Math.Max(0, readyAt - resolveAt) / 2;
         if (current.Kind == "search")

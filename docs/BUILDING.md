@@ -1427,6 +1427,11 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 - It changes nothing about the damage. No creature has a weakness or a resistance, and a creature tagged with an element takes the same damage as one with none. The one thing it does is to be seen: a creature's own code overrides `protected override void OnDamaged(int applied, string kind, ObjectRef? from)` (called after the Vitality were lost, with "" for no kind), and anyone may ask `QueryLastDamageKind()`. A blow with no element carries its weapon's physical type, or "" for an unarmed one.
 - The lint reads `Element = "..."` of a skill and refuses a word that is not an active element tag.
 
+**Stagger, spoiling and interrupts** (three small hooks; nothing changes unless used).
+- `stagger_immune`: a mod, from a trait or from a timed effect (`who.Call("AddEffect", "steady", "Steady", 20, "stagger_immune=1", 1.0, 0)`). While it is above 0 a stagger (`Stagger`, a blocked blow's stagger, a shield blow) does not take hold: the bearer reads "You stand firm." and whoever tried is told. An interrupt (`InterruptPreparation`) is a different thing and is not stopped by it.
+- `spoil_forgive`: a trait mod, a count: that many blows per preparation do not spoil a spoilable action (with 1, the first blow that lands is forgiven and the second spoils it). Default 0.
+- An interrupt that bars the action already existed: `target.Call<bool>("InterruptPreparation", user, pushSeconds, barSeconds)` stops the action in its Preparation and bars that action's id for `barSeconds` (the two-argument form leaves the bar out; `BarAction` bars any id or kind).
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
