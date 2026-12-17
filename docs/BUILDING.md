@@ -1360,6 +1360,22 @@ Only the skill being resolved, from real code in a trusted tree, gets more than 
 - It is shown in `score` and `stat` like any timed effect, ends at the bearer's death, is not saved, and a creature that recovers after a fight loses its damage effects with its other harmful ones. `RemoveEffect(id)` ends one early.
 - The healing, the damage and the lines are the skill's: scale the amount first (`ScaleHealing`, `ScaleSpellDamage`) as a spell does for a direct effect.
 
+**One-shots** (a charge that an event uses up). `bearer.Call<bool>("AddOneShot", id, name, seconds, event, charges, options)` (and a seventh argument, the lines `"when used|when its last charge is gone|when its time runs out"`, `{name}` filled in, an empty part keeping the default), from trusted code as for a tick. Three events:
+
+| Event | Options | The effect |
+|---|---|---|
+| `incoming_blow` | `block=1` or `miss=1` (exactly one) | the next blow that would land on the bearer is stopped whole (no damage, no rider, "turns the blow aside") or is made to miss (it reads as any miss) |
+| `outgoing_blow` | `bonus=50`, `crit=1` (either or both) | the next blow the bearer lands deals that percent more and/or is a critical hit; a miss or a dodge does not use it up |
+| `lethal` | `share=25` | damage that would kill the bearer leaves them at that percent of their maximum Vitality (at least 1) |
+
+```
+        user.Call<bool>("AddOneShot", "ward", "Ward", 6, "incoming_blow", 1, "block=1");         // blocked whole, once, for 6 seconds
+        user.Call<bool>("AddOneShot", "edge", "Edge", 30, "outgoing_blow", 1, "bonus=50");       // the next blow 50% more
+        user.Call<bool>("AddOneShot", "save", "Save", 60, "lethal", 1, "share=25");              // once, for a minute
+```
+
+A blow is what a hit roll decides (a weapon blow, an attack skill, a creature's attack): a tick, a burn and a spell's direct damage are not blows and never use up `incoming_blow` or `outgoing_blow`; `lethal` is used by any damage. Each use takes one charge, with a line to the bearer; when the last charge is gone, or the time runs out, the effect ends with a line (`Ward is spent.` / `Ward fades.`). One effect to an id (a new one replaces the old); not saved; ended by the bearer's death. `QueryCharges(id)` says what is left. `tests/oneshot_test.py` has one of each.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```

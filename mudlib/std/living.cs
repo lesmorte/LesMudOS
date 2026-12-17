@@ -79,6 +79,11 @@ public class TimedEffect
     public string TickWording = "";
     /// <summary>Which placing of the effect a pending tick belongs to (a replaced effect's ticks do nothing).</summary>
     public int Generation;
+    /// <summary>A one-shot: the event that uses up a charge ("incoming_blow", "outgoing_blow" or "lethal"), the charges left (0: not a one-shot), its numbers and its lines.</summary>
+    public string Event = "";
+    public int Charges;
+    public Dictionary<string, double> Shot = new();
+    public string ShotWording = "";
 }
 
 /// <summary>
@@ -560,6 +565,18 @@ public abstract class Living : Thing
         amount = Absorb(amount);
         if (amount <= 0) return 0;
         var applied = Math.Min(amount, Vitality);
+        if (amount >= Vitality && LiveEffects().Any(e => e.Event == "lethal" && e.Charges > 0))
+        {
+            // A one-shot against death: the bearer is left at a share of the maximum instead.
+            var before = Vitality;
+            var left = Math.Max(1, (int)Math.Round(QueryMaxVitality() * LiveEffects().First(e => e.Event == "lethal" && e.Charges > 0).Shot.GetValueOrDefault("share") / 100.0, MidpointRounding.AwayFromZero));
+            Vitality = left;
+            UseShot("lethal", "{name} holds death back: you are left with {vitality} Vitality.", Vitality.ToString());
+            applied = Math.Max(0, before - Vitality);
+            if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter")) damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
+            Engaged();
+            return applied;
+        }
         // A player's damage is recorded as the Vitality actually lost, for the sharing of experience.
         if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter"))
             damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
@@ -744,8 +761,12 @@ public abstract class Living : Thing
     {
         var now = TimeMs();
         foreach (var id in effects.Keys.ToList())
-            if ((effects[id].Until <= now && effects[id].TicksLeft <= 0) || (effects[id].Mods.Count == 0 && effects[id].Absorb <= 0 && Math.Abs(effects[id].SpeedFactor - 1.0) < 0.0001 && effects[id].TickSeconds <= 0))
+        {
+            var e = effects[id];
+            if (e.Until <= now && e.Charges > 0) { ShotEnds(e, false); continue; } // a one-shot whose time ran out says so
+            if ((e.Until <= now && e.TicksLeft <= 0) || (e.Mods.Count == 0 && e.Absorb <= 0 && Math.Abs(e.SpeedFactor - 1.0) < 0.0001 && e.TickSeconds <= 0 && e.Charges <= 0))
                 effects.Remove(id);
+        }
         return effects.Values.ToList();
     }
 
@@ -859,7 +880,105 @@ public abstract class Living : Thing
 
     private void ClearTickEffects()
     {
-        foreach (var id in effects.Where(kv => kv.Value.TickSeconds > 0).Select(kv => kv.Key).ToList()) effects.Remove(id);
+        foreach (var id in effects.Where(kv => kv.Value.TickSeconds > 0 || kv.Value.Charges > 0).Select(kv => kv.Key).ToList()) effects.Remove(id);
+    }
+
+    // ---- One-shots: a timed effect with charges that an event uses up ----
+
+    private const int MaxCharges = 20, MaxShotSeconds = 3600;
+    private static readonly string[] ShotEvents = { "incoming_blow", "outgoing_blow", "lethal" };
+
+    /// <summary>
+    /// A one-shot: a timed effect with a number of charges that an event uses up, for at most seconds. The events: "incoming_blow" (the next blow that
+    /// would land on the bearer: options "block=1" stops it whole, "miss=1" makes it miss), "outgoing_blow" (the next blow the bearer lands: "bonus=50"
+    /// adds that percent to its damage, "crit=1" makes it a critical hit; either or both) and "lethal" (damage of any kind that would kill the bearer instead
+    /// leaves them at "share=25" percent of their maximum Vitality). The blow events are used by blows only (what a hit roll decides, a creature's too), never by a
+    /// tick or a spell's damage; "lethal" is used by any damage. An outgoing blow is used up by one that lands, not by a miss or a dodge. When the last charge
+    /// is used or the time runs out the effect ends with a line to the bearer. One effect to an id: a new one replaces the old. Only trusted code may place
+    /// one (as for a tick); false if refused or the options are wrong.
+    /// </summary>
+    public bool AddOneShot(string id, string name, int seconds, string eventName, int charges, string options) => AddOneShot(id, name, seconds, eventName, charges, options, "");
+
+    /// <summary>As above, with lines: "when it is used|when its last charge is gone|when its time runs out" ("{name}" is filled in; an empty part keeps the default).</summary>
+    public bool AddOneShot(string id, string name, int seconds, string eventName, int charges, string options, string wording)
+    {
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || string.IsNullOrEmpty(id) || id.Length > 40 || (name ?? "").Length > 60 || (wording ?? "").Length > 300) return false;
+        if (Array.IndexOf(ShotEvents, eventName ?? "") < 0 || charges < 1 || charges > MaxCharges || seconds < 1 || seconds > MaxShotSeconds) return false;
+        var shot = new Dictionary<string, double>();
+        foreach (var part in (options ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=');
+            if (pair.Length != 2 || !ParseNumber(pair[1], out var value)) return false;
+            shot[pair[0].Trim()] = value;
+        }
+        switch (eventName)
+        {
+            case "incoming_blow":
+                if (shot.GetValueOrDefault("block") > 0 == shot.GetValueOrDefault("miss") > 0) return false; // exactly one of the two modes
+                break;
+            case "outgoing_blow":
+                if (shot.GetValueOrDefault("bonus") <= 0 && shot.GetValueOrDefault("crit") <= 0) return false;
+                if (shot.GetValueOrDefault("bonus") > 1000) return false;
+                break;
+            case "lethal":
+                if (shot.GetValueOrDefault("share") < 1 || shot.GetValueOrDefault("share") > 100) return false;
+                break;
+        }
+        var effect = new TimedEffect
+        {
+            Id = id, Name = name ?? id, Until = TimeMs() + seconds * 1000L, Event = eventName!, Charges = charges, Shot = shot, ShotWording = wording ?? "",
+            Generation = ++tickGeneration,
+        };
+        effects[id] = effect;
+        var generation = effect.Generation;
+        CallOut(() => { if (effects.TryGetValue(id, out var e) && e.Generation == generation) LiveEffects(); }, seconds + 0.1);
+        return true;
+    }
+
+    /// <summary>The charges the one-shot on this id has left (0 if none).</summary>
+    public int QueryCharges(string id) => LiveEffects().FirstOrDefault(e => e.Id == (id ?? "") && e.Charges > 0)?.Charges ?? 0;
+
+    private string ShotLine(TimedEffect effect, int part, string fallback, string vitality = "")
+    {
+        var words = effect.ShotWording.Split('|');
+        var line = part < words.Length && words[part] != "" ? words[part] : fallback;
+        return line.Replace("{name}", Cap(effect.Name)).Replace("{vitality}", vitality);
+    }
+
+    /// <summary>A one-shot ends: its last charge is gone (used) or its time ran out. The bearer is told.</summary>
+    private void ShotEnds(TimedEffect effect, bool used)
+    {
+        effects.Remove(effect.Id);
+        effect.Charges = 0;
+        if (!Dead && Self.IsAlive) Tell(ShotLine(effect, used ? 1 : 2, used ? $"{Cap(effect.Name)} is spent." : $"{Cap(effect.Name)} fades.") + "\n");
+    }
+
+    /// <summary>Use a charge of the first live one-shot of this event, telling the bearer what it did; null if there is none. The effect ends if that was its last.</summary>
+    private TimedEffect? UseShot(string eventName, string fallbackLine, string vitality = "")
+    {
+        var effect = LiveEffects().FirstOrDefault(e => e.Event == eventName && e.Charges > 0);
+        if (effect == null) return null;
+        effect.Charges--;
+        if (!Dead && Self.IsAlive) Tell(ShotLine(effect, 0, fallbackLine, vitality) + "\n");
+        if (effect.Charges <= 0) ShotEnds(effect, true);
+        return effect;
+    }
+
+    /// <summary>
+    /// The attacker's own call, from its Attack, once a blow has been rolled to land on this creature: "block" (the blow is stopped whole), "miss" (it is made to
+    /// miss), or "" (nothing). One charge of an incoming_blow one-shot is used. Nothing else can use a charge.
+    /// </summary>
+    public string TakeIncomingShot(ObjectRef attacker)
+    {
+        if (Dead || !Self.IsAlive || attacker == null || PreviousObject() != attacker || !attacker.IsAlive) return "";
+        var room = Environment();
+        var dark = room != null && room.Call<string>("QueryLightState") == "dark";
+        var by = dark ? "something" : attacker.Call<string>("QueryLabel") ?? "it";
+        var effect = LiveEffects().FirstOrDefault(e => e.Event == "incoming_blow" && e.Charges > 0);
+        if (effect == null) return "";
+        var block = effect.Shot.GetValueOrDefault("block") > 0;
+        UseShot("incoming_blow", block ? $"{Cap(effect.Name)} turns {by}'s blow aside." : $"{Cap(effect.Name)} turns {by}'s blow wide: it misses you.");
+        return block ? "block" : "miss";
     }
 
     public bool QueryHasEffect(string id) => LiveEffects().Any(e => e.Id == id);
@@ -1688,6 +1807,17 @@ public abstract class Living : Thing
         var need = 10 + target.Call<int>("QueryArmor") + target.Call<int>("QueryDefense");
         var lightPenalty = lightLevel >= 1 ? 0 : light.Call<int>("ToHitPenalty", lightLevel, ActionAtRange(action), QueryDarkSight());
         var hit = roll == 20 || (roll != 1 && roll + QueryAttack() + action.ToHitBonus + lightPenalty >= need);
+        if (hit && target.Call<string>("TakeIncomingShot", Self) is { Length: > 0 } incoming)
+        {
+            if (incoming == "block")
+            {
+                // stopped whole: no damage and no rider
+                Tell($"{Cap(theirs)} turns your blow aside entirely.\n");
+                TellRoom(room, $"{Cap(theirs)} turns {self_}'s blow aside.\n", Self, target);
+                return;
+            }
+            hit = false; // made to miss: it reads as any miss
+        }
         if (!hit)
         {
             Tell($"You miss {theirs}.\n");
@@ -1703,9 +1833,12 @@ public abstract class Living : Thing
         var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage"))));
         damage = Math.Max(1, ModifyDamage(damage, target)) * Math.Max(1, action.DamageMultiplier);
         if (Math.Abs(action.DamageFactor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * action.DamageFactor, MidpointRounding.AwayFromZero));
+        // A one-shot of the bearer's next blow that lands: more damage, and/or a certain critical hit.
+        var lucky = UseShot("outgoing_blow", "{name} lends your blow its force.");
+        if (lucky != null && lucky.Shot.GetValueOrDefault("bonus") > 0) damage = Math.Max(1, (int)Math.Round(damage * (1 + lucky.Shot["bonus"] / 100.0), MidpointRounding.AwayFromZero));
 
         // 4. Critical hit, then the defender's block.
-        var critical = RollPercent(QueryCritFor(action.CritChance));
+        var critical = (lucky != null && lucky.Shot.GetValueOrDefault("crit") > 0) || RollPercent(QueryCritFor(action.CritChance));
         if (critical) damage = Math.Max(1, (int)Math.Round(damage * 1.5, MidpointRounding.AwayFromZero));
         var blocked = Random(100) < target.Call<int>("QueryBlock");
         if (blocked) damage = Math.Max(1, damage / 2);
