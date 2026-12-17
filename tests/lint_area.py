@@ -1475,8 +1475,36 @@ def assigned_numbers(toks, field):
     return found
 
 
+def mod_assignments(toks):
+    """Mods["key"] = number; in a token stream: a list of (key, value)."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], "Mods") and is_op(at(toks, k + 1), "[") and is_str(at(toks, k + 2)) and is_op(at(toks, k + 3), "]") and is_op(at(toks, k + 4), "="):
+            neg = is_op(at(toks, k + 5), "-")
+            tok = at(toks, k + 6 if neg else k + 5)
+            if tok[0] == "num":
+                found.append((toks[k + 2][1].raw, (-1 if neg else 1) * float(tok[1].rstrip("fFdDmM"))))
+    return found
+
+
+def effect_numbers(toks, key):
+    """The numbers of Effect("key", n) and of RankRow-free declarations in a token stream."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], "Effect") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw == key and is_op(at(toks, k + 3), ","):
+            tok = at(toks, k + 4)
+            if tok[0] == "num":
+                found.append(float(tok[1].rstrip("fFdDmM")))
+    return found
+
+
 def lint_skill_data(lib, everything, report):
-    """Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20."""
+    """
+    Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20; AfterMissSeconds from 1 to 60; the opener's cap
+    (OpenerCapBase 1 to 200, OpenerCapPerLevel and OpenerCapFloor 0 to 100); a low_share (1 to 99) comes with a low_factor above 0; a skill that uses up an item
+    names it for the refusal (a warning); the trait mods glancing (1 to 100), block_stagger (1 to 30) and damage_vs_TAG (TAG a registered tag of a family a rule reads).
+    """
+    reg = read_registry(lib)
     for p in everything:
         if not p.startswith("/skills/"):
             continue
@@ -1484,6 +1512,34 @@ def lint_skill_data(lib, everything, report):
         for n in assigned_numbers(toks, "MaxTargets"):
             if n != int(n) or n < 1 or n > 20:
                 report(p, 26, ERROR, f"MaxTargets {n:g} is not a whole number from 1 to 20")
+        for n in assigned_numbers(toks, "AfterMissSeconds"):
+            if n != int(n) or n < 1 or n > 60:
+                report(p, 26, ERROR, f"AfterMissSeconds {n:g} is not a whole number from 1 to 60")
+        for field, low, high in (("OpenerCapBase", 1, 200), ("OpenerCapPerLevel", 0, 100), ("OpenerCapFloor", 0, 100)):
+            for n in assigned_numbers(toks, field):
+                if n != int(n) or n < low or n > high:
+                    report(p, 26, ERROR, f"{field} {n:g} is not a whole number from {low} to {high}")
+        shares = effect_numbers(toks, "low_share")
+        for n in shares:
+            if n < 1 or n > 99:
+                report(p, 26, ERROR, f'Effect("low_share", {n:g}): a percent from 1 to 99')
+        if shares and not any(f > 0 for f in effect_numbers(toks, "low_factor")):
+            report(p, 26, ERROR, 'Effect("low_share") with no Effect("low_factor", n) above 0')
+        if any(is_id(toks[k], "ConsumesItem") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))) \
+                and not any(is_id(toks[k], "NeedsItemText") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))):
+            report(p, 26, WARN, "ConsumesItem has no NeedsItemText: the refusal cannot name the item")
+        for key, value in mod_assignments(toks):
+            if key == "glancing" and not (1 <= value <= 100):
+                report(p, 26, ERROR, f'Mods["glancing"] = {value:g}: a percent from 1 to 100')
+            if key == "block_stagger" and not (1 <= value <= 30):
+                report(p, 26, ERROR, f'Mods["block_stagger"] = {value:g}: seconds from 1 to 30')
+            if key.startswith("damage_vs_") and reg is not None:
+                tag = key[len("damage_vs_"):].replace("_", "-")
+                f = family_of(reg, tag)
+                if f is None:
+                    report(p, 26, ERROR, f'Mods["{key}"]: tag "{tag}" is not registered in /secure/tags')
+                elif not reg[0][f][1]:
+                    report(p, 26, ERROR, f'Mods["{key}"]: tag "{tag}" is reserved: no rule reads it yet')
 
 
 def run(root, flt, extra=()):

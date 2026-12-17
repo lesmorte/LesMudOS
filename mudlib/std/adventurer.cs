@@ -776,8 +776,10 @@ public abstract class Adventurer : QuestJournal
                 if (no != null) { Write(no + "\n"); return true; }
                 opening = !QueryInCombat(); // the shot that starts this character's fight; one aimed at a second creature mid-fight is an ordinary shot
                 ambush = opening && sneaking; // the blow that starts the fight from hiding
+                if (!ambush && skill.Call<bool>("QueryFromHidingOnly")) { Write($"{skill.Call<string>("QueryTitle")} can only be used from hiding, as the blow that starts a fight.\n"); return true; }
                 OpenFight(target);
             }
+            else if (skill.Call<bool>("QueryFromHidingOnly")) { Write($"{skill.Call<string>("QueryTitle")} can only be used from hiding, as the blow that starts a fight.\n"); return true; }
             Focus(target);
         }
         if (skill.Call<string>("QueryId") != "tracking") EndSneakLoud(); // every skill but Tracking is loud

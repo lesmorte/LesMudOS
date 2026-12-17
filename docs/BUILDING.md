@@ -1376,6 +1376,32 @@ Only the skill being resolved, from real code in a trusted tree, gets more than 
 
 A blow is what a hit roll decides (a weapon blow, an attack skill, a creature's attack): a tick, a burn and a spell's direct damage are not blows and never use up `incoming_blow` or `outgoing_blow`; `lethal` is used by any damage. Each use takes one charge, with a line to the bearer; when the last charge is gone, or the time runs out, the effect ends with a line (`Ward is spent.` / `Ward fades.`). One effect to an id (a new one replaces the old); not saved; ended by the bearer's death. `QueryCharges(id)` says what is left. `tests/oneshot_test.py` has one of each.
 
+**Conditions a skill can ask for** (all data, none set by default; lint check 26 reads the numbers).
+
+| Property | Meaning |
+|---|---|
+| `AfterMissSeconds = 4` | usable only within that many seconds after an enemy's blow missed the user or was dodged by them (a blow blocked whole does not count) |
+| `ConsumesItem = "id"`, `NeedsItemText = "a cloth strip"` | needs a carried item with that id and uses up one of it (one of a stack) when the skill is used; refused with "X needs a cloth strip." without it |
+| `FromHidingOnly = true` | usable only as the blow that opens a fight from hiding; refused in plain sight and once a fight is on. It is an opener, so the opener cap applies |
+| `OpenerCapBase`, `OpenerCapPerLevel`, `OpenerCapFloor` | the existing cap on an opener against a stronger target, now data: the highest share (percent) of the target's Vitality the blow may take is `max(Floor, Base + PerLevel x (user level - target level))`; a Base of 0 means no cap |
+| `Effect("low_share", 25)`, `Effect("low_factor", 2.0)` | against a target below that percent of its maximum Vitality the damage factor is `low_factor` in place of `DamageFactor` (`RankValue` ranks work as for any effect) |
+
+```
+        FromHidingOnly = true; OpenerCapBase = 60; OpenerCapPerLevel = 5; OpenerCapFloor = 20;
+        Effect("low_share", 25); Effect("low_factor", 2.5);
+```
+
+An opener from hiding was already detected for a skill used while hidden; `FromHidingOnly` exposes that detection rather than adding another. The conditions are checked for a player's use; a creature's use of a skill checks only the item and the hiding rule.
+
+**Trait hooks.** A `/std/trait` sets these in `Mods` (read through `QueryMod`, so any source that adds mods works):
+
+| Mod | Effect |
+|---|---|
+| `glancing = 40` | a melee hit roll that fails (not a dodge, not a forced miss) lands as a glancing blow doing that percent of the damage: never a critical hit, no rider, no outgoing one-shot used; the block roll still applies |
+| `block` | raises the block chance (existing; needs a shield or a natural block) |
+| `block_stagger = 3` | an attacker whose blow was blocked by the bearer is staggered that many seconds |
+| `damage_vs_TAG = 25` | percent more damage against creatures carrying the registered, active tag `TAG` (sums over its tags) |
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```

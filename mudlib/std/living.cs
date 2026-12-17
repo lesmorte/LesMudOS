@@ -56,6 +56,10 @@ public class CombatAction
     public bool Opener;
     /// <summary>Enemies one use of an attack action strikes, the named target first (a skill's MaxTargets); 1: one.</summary>
     public int MaxTargets = 1;
+    /// <summary>Against a target below LowShare percent of its maximum Vitality the damage factor is LowFactor in place of DamageFactor (0: no such rule).</summary>
+    public double LowShare, LowFactor = 1.0;
+    /// <summary>The id of an item the skill uses up when it begins ("" for none).</summary>
+    public string ConsumeItem = "";
 }
 
 /// <summary>
@@ -1600,6 +1604,14 @@ public abstract class Living : Thing
             paidEndurance = action.EnduranceCost;
             paidFocus = action.FocusCost;
         }
+        if (action.ConsumeItem != "" && !UseUpCarried(action.ConsumeItem))
+        {
+            RefundResources(paidEndurance, paidFocus);
+            paidEndurance = 0;
+            paidFocus = 0;
+            Tell($"You have nothing to use for {action.Name}.\n");
+            return;
+        }
         var now = TimeMs();
         if (action.WaitSeconds > 0 && action.Skill != null) skillWaits[action.Id] = now + action.WaitSeconds * 1000L;
         var prep = PrepMs(action);
@@ -1798,6 +1810,7 @@ public abstract class Living : Thing
             Tell($"{Cap(theirs)} dodges your attack.\n");
             TellObject(target, $"You dodge {self_}'s attack.\n");
             TellRoom(room, $"{Cap(theirs)} dodges {self_}'s attack.\n", Self, target);
+            target.Call("NoteBlowAvoided", Self);
             action.Skill?.Call("OnMiss", Self, target);
             return;
         }
@@ -1807,6 +1820,7 @@ public abstract class Living : Thing
         var need = 10 + target.Call<int>("QueryArmor") + target.Call<int>("QueryDefense");
         var lightPenalty = lightLevel >= 1 ? 0 : light.Call<int>("ToHitPenalty", lightLevel, ActionAtRange(action), QueryDarkSight());
         var hit = roll == 20 || (roll != 1 && roll + QueryAttack() + action.ToHitBonus + lightPenalty >= need);
+        var forcedMiss = false;
         if (hit && target.Call<string>("TakeIncomingShot", Self) is { Length: > 0 } incoming)
         {
             if (incoming == "block")
@@ -1817,12 +1831,18 @@ public abstract class Living : Thing
                 return;
             }
             hit = false; // made to miss: it reads as any miss
+            forcedMiss = true;
         }
-        if (!hit)
+        // A trait may turn a melee swing that failed its hit roll (not one made to miss, and never a dodge) into a glancing blow: a share of the damage,
+        // never a critical hit, no rider.
+        var glancing = 0.0;
+        if (!hit && !forcedMiss && ActionReach(action) == "melee") glancing = Math.Clamp(QueryMod("glancing"), 0, 100);
+        if (!hit && glancing <= 0)
         {
             Tell($"You miss {theirs}.\n");
             TellObject(target, $"{label} misses you.\n");
             TellRoom(room, $"{label} misses {theirs}.\n", Self, target);
+            target.Call("NoteBlowAvoided", Self);
             action.Skill?.Call("OnMiss", Self, target);
             return;
         }
@@ -1832,13 +1852,21 @@ public abstract class Living : Thing
         var high = Math.Max(low, QueryDamageMax());
         var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage"))));
         damage = Math.Max(1, ModifyDamage(damage, target)) * Math.Max(1, action.DamageMultiplier);
-        if (Math.Abs(action.DamageFactor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * action.DamageFactor, MidpointRounding.AwayFromZero));
+        // Against a target below a share of its Vitality a skill may have another factor (replacing its ordinary one).
+        var factor = action.DamageFactor;
+        if (action.LowShare > 0 && target.Call<int>("QueryVitality") * 100.0 < action.LowShare * target.Call<int>("QueryMaxVitality")) factor = action.LowFactor;
+        if (Math.Abs(factor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * factor, MidpointRounding.AwayFromZero));
+        // A trait may add a damage percentage against creatures with a tag (the mod "damage_vs_TAG").
+        var versus = 0.0;
+        foreach (var tag in target.Call<List<string>>("QueryTags") ?? new List<string>()) versus += QueryMod("damage_vs_" + tag);
+        if (Math.Abs(versus) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * (1 + versus / 100.0), MidpointRounding.AwayFromZero));
+        if (glancing > 0) damage = Math.Max(1, (int)Math.Round(damage * glancing / 100.0, MidpointRounding.AwayFromZero));
         // A one-shot of the bearer's next blow that lands: more damage, and/or a certain critical hit.
-        var lucky = UseShot("outgoing_blow", "{name} lends your blow its force.");
+        var lucky = glancing > 0 ? null : UseShot("outgoing_blow", "{name} lends your blow its force.");
         if (lucky != null && lucky.Shot.GetValueOrDefault("bonus") > 0) damage = Math.Max(1, (int)Math.Round(damage * (1 + lucky.Shot["bonus"] / 100.0), MidpointRounding.AwayFromZero));
 
         // 4. Critical hit, then the defender's block.
-        var critical = (lucky != null && lucky.Shot.GetValueOrDefault("crit") > 0) || RollPercent(QueryCritFor(action.CritChance));
+        var critical = glancing <= 0 && ((lucky != null && lucky.Shot.GetValueOrDefault("crit") > 0) || RollPercent(QueryCritFor(action.CritChance)));
         if (critical) damage = Math.Max(1, (int)Math.Round(damage * 1.5, MidpointRounding.AwayFromZero));
         var blocked = Random(100) < target.Call<int>("QueryBlock");
         if (blocked) damage = Math.Max(1, damage / 2);
@@ -1870,13 +1898,25 @@ public abstract class Living : Thing
             targetSays = $"{label} {own[1]}.";
             roomSays = $"{label} {own[2]}.";
         }
+        if (glancing > 0)
+        {
+            youSays = $"You strike a glancing blow on {theirs}.";
+            targetSays = $"{label} strikes a glancing blow on you.";
+            roomSays = $"{label} strikes a glancing blow on {theirs}.";
+        }
         Tell(youSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
         TellObject(target, targetSays + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
         TellRoom(room, roomSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
         if (capped) Tell($"The shot is true, but {theirs} twists away at the last moment and takes only part of it.\n");
         target.Call("FinishDamage", Self);
         if (target.IsAlive && !target.Call<bool>("IsDead")) target.Call("SpoilPreparation", Self); // a shot being aimed at this moment is spoiled
-        action.Skill?.Call("OnHit", Self, target, damage);
+        if (glancing <= 0) action.Skill?.Call("OnHit", Self, target, damage);
+        // A trait of the defender: a blow it blocked staggers the attacker.
+        if (blocked && target.IsAlive && !target.Call<bool>("IsDead") && !Dead && target.Call<double>("QueryMod", "block_stagger") is > 0 and var shove)
+        {
+            TellObject(target, $"Your block throws {self_} off balance.\n");
+            Stagger(shove, target);
+        }
     }
 
     // ---- Combat: interrupts ----
@@ -2309,12 +2349,20 @@ public abstract class Living : Thing
             ToHitBonus = skill.Call<int>("QueryToHitBonusFor", Self), CritChance = skill.Call<int>("QueryCritChanceFor", Self),
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
             Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
+            LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
             WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.
         if (opening && skill.Call<double>("QueryOpenerFactorFor", Self) is > 0 and var openerFactor) { action.DamageFactor = openerFactor; action.Opener = true; }
         // From hiding, as the blow that starts the fight (Precision Strike): the skill's own ambush factor replaces its usual one.
         if (ambush && skill.Call<double>("QueryAmbushFactorFor", Self) is > 0 and var ambushFactor) action.DamageFactor = ambushFactor;
+        // A skill that may only be the blow that starts a fight from hiding: refused any other way, and it is an opener (its cap, if it has one, applies).
+        if (skill.Call<bool>("QueryFromHidingOnly"))
+        {
+            if (!ambush) return $"{skill.Call<string>("QueryTitle") ?? "That"} can only be used from hiding, as the blow that starts a fight.";
+            action.Opener = true;
+        }
+        if (action.ConsumeItem != "" && !QueryHasUsable(action.ConsumeItem)) return $"You have nothing to use for {action.Name}.";
         if (!CanPay(action))
             return QueryEndurance() < action.EnduranceCost ? "You are too tired for that." : "You do not have the focus for that.";
         if (skill.Call<bool>("QueryReaction")) return UseReaction(action, target);
@@ -2330,6 +2378,37 @@ public abstract class Living : Thing
         Tell($"You are not ready yet. You will use {action.Name} as soon as you can" + (replaced ? ", instead of what you had planned" : "") + ". ({cmd}stop{/} cancels.)\n");
         Kick();
         return null;
+    }
+
+    // ---- Skill conditions: a blow that missed, an item used up ----
+
+    private long avoidedAt;
+
+    /// <summary>The attacker's own call, from its Attack, when its blow missed this creature or was dodged by it: the time is kept. Nothing else can set it.</summary>
+    public bool NoteBlowAvoided(ObjectRef attacker)
+    {
+        if (Dead || attacker == null || PreviousObject() != attacker || !attacker.IsAlive) return false;
+        avoidedAt = TimeMs();
+        return true;
+    }
+
+    /// <summary>Did an enemy's blow miss this creature, or was it dodged by it, within this many seconds?</summary>
+    public bool QueryAvoidedWithin(int seconds) => avoidedAt > 0 && TimeMs() - avoidedAt <= seconds * 1000L;
+
+    private ObjectRef? CarriedUsable(string id) => string.IsNullOrEmpty(id) ? null : AllInventory(Self).FirstOrDefault(o => o.IsAlive && !IsEquipped(o) && o.Call<bool>("Id", id));
+
+    /// <summary>Does this creature carry (not wear or wield) an item that answers to this id?</summary>
+    public bool QueryHasUsable(string id) => CarriedUsable(id) != null;
+
+    /// <summary>Use up one of the first carried item that answers to this id (one of a stack). False if there is none.</summary>
+    private bool UseUpCarried(string id)
+    {
+        var item = CarriedUsable(id);
+        if (item == null) return false;
+        var one = item.Call<int>("QueryQuantity") > 1 ? item.Call<ObjectRef>("Split", 1) : item;
+        if (one == null) return false;
+        one.Call("Vanish");
+        return true;
     }
 
     // ---- Combat: reactions ----
@@ -2369,6 +2448,11 @@ public abstract class Living : Thing
         if (action.EnduranceCost > 0 || action.FocusCost > 0)
         {
             if (!SpendResources(action.EnduranceCost, action.FocusCost)) return "You cannot pay for that.";
+        }
+        if (action.ConsumeItem != "" && !UseUpCarried(action.ConsumeItem))
+        {
+            RefundResources(action.EnduranceCost, action.FocusCost);
+            return $"You have nothing to use for {action.Name}.";
         }
         var now = TimeMs();
         reactionLockUntil = now + ReactionGap * 1000L;

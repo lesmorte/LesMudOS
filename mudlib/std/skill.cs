@@ -72,6 +72,25 @@ public abstract class Skill : MudObject
     /// 1 (the default) is the ordinary single target.
     /// </summary>
     protected int MaxTargets = 1;
+    /// <summary>
+    /// If above 0, the skill may be used only within this many seconds after an enemy's blow missed its user or was dodged by them (the engine keeps the
+    /// time of the last such blow; a blow that landed, even in part, does not count).
+    /// </summary>
+    protected int AfterMissSeconds;
+    /// <summary>If not empty, the user must carry an item that answers to this id (not worn or wielded), and one of it is used up when the skill is used. NeedsItemText names it in the refusal ("a cloth strip").</summary>
+    protected string ConsumesItem = "";
+    protected string NeedsItemText = "";
+    /// <summary>
+    /// True for a skill that may be used only as the blow that starts a fight from hiding (the same detection as Effect("ambush"): the user's own command, no
+    /// fight on, the user sneaking). Used any other way it is refused before anything is paid or begun. Such a blow is an opener: the cap below applies to it.
+    /// </summary>
+    protected bool FromHidingOnly;
+    /// <summary>
+    /// The opener's cap as data (what Aimed Shot overrides QueryOpenerCapPercent to say): the blow that starts the fight deals at most
+    /// OpenerCapBase + OpenerCapPerLevel x d percent of the target's maximum Vitality (d: the user's level less the target's), never less than OpenerCapFloor
+    /// percent, and no cap once that reaches 100. OpenerCapBase 0 (the default) means none. The skill needs an "opener" or FromHidingOnly to be an opener.
+    /// </summary>
+    protected int OpenerCapBase, OpenerCapPerLevel, OpenerCapFloor;
 
     // ---- Ranks (docs/specs/skill-ranks.md) ----
     // Every active skill has ranks I, II, III ... The rank I numbers are the fields above (and Effect lines for numbers of the skill's
@@ -91,7 +110,7 @@ public abstract class Skill : MudObject
     /// <summary>The skill's own rank I numbers by name ("min" 6, "max" 9, "heal" 8), for what the fields above do not hold.</summary>
     protected readonly Dictionary<string, double> Effects = new();
     /// <summary>Numbers that a rank does not change unless a row names them ("hits", "range", "seconds").</summary>
-    protected readonly HashSet<string> FixedKeys = new() { "hits", "wait" };
+    protected readonly HashSet<string> FixedKeys = new() { "hits", "wait", "low_share" };
     private readonly Dictionary<int, Dictionary<string, double>> rankRows = new();
     private readonly Dictionary<int, string> rankTitles = new();
 
@@ -217,8 +236,26 @@ public abstract class Skill : MudObject
     /// <summary>The damage factor when the skill is the action that starts the fight (the "opener" Effect), or 0 if it has no such bonus.</summary>
     public double QueryOpenerFactorFor(ObjectRef? user) => RankValue("opener", RankOf(user));
 
-    /// <summary>The most, in percent of the target's maximum Vitality, the opener (the action that starts the fight) may deal to a target levelDiff levels below the user (negative: above); 0: no cap. Only Aimed Shot has one.</summary>
-    public virtual int QueryOpenerCapPercent(int levelDiff) => 0;
+    /// <summary>
+    /// The most, in percent of the target's maximum Vitality, the opener (the action that starts the fight) may deal to a target levelDiff levels below the user
+    /// (negative: above); 0: no cap. A skill may override it, or set OpenerCapBase, OpenerCapPerLevel and OpenerCapFloor.
+    /// </summary>
+    public virtual int QueryOpenerCapPercent(int levelDiff)
+    {
+        if (OpenerCapBase <= 0) return 0;
+        var share = Math.Max(OpenerCapFloor, OpenerCapBase + OpenerCapPerLevel * levelDiff);
+        return share >= 100 ? 0 : share;
+    }
+
+    /// <summary>The target's Vitality, in percent of its maximum, below which the skill's damage factor is its "low_factor" (Effect("low_share", 25)); 0: never.</summary>
+    public double QueryLowShareFor(ObjectRef? user) => RankValue("low_share", RankOf(user));
+
+    /// <summary>The damage factor against a target below the low share (Effect("low_factor", 3.0)); it replaces the ordinary factor.</summary>
+    public double QueryLowFactorFor(ObjectRef? user) => RankValue("low_factor", RankOf(user));
+
+    public int QueryAfterMissSeconds() => AfterMissSeconds;
+    public string QueryConsumesItem() => ConsumesItem;
+    public bool QueryFromHidingOnly() => FromHidingOnly;
 
     /// <summary>The damage factor when the attack starts the fight from hiding (the "ambush" Effect: Precision Strike), or 0 if it has no such bonus.</summary>
     public double QueryAmbushFactorFor(ObjectRef? user) => RankValue("ambush", RankOf(user));
@@ -281,6 +318,10 @@ public abstract class Skill : MudObject
             return $"{Title} needs {(NeedsWeaponText == "" ? "a fitting weapon" : NeedsWeaponText)} in your hands.";
         if (NeedsShield && !user.Call<bool>("QueryHasShield")) return $"{Title} needs a shield.";
         if (NeedsUnarmed && user.Call<string>("QueryWeaponCategory") != "") return $"{Title} can only be done unarmed.";
+        if (AfterMissSeconds > 0 && !user.Call<bool>("QueryAvoidedWithin", AfterMissSeconds))
+            return $"{Title} can only be used within {AfterMissSeconds} second{(AfterMissSeconds == 1 ? "" : "s")} of an enemy's blow missing you.";
+        if (ConsumesItem != "" && !user.Call<bool>("QueryHasUsable", ConsumesItem))
+            return $"{Title} needs {(NeedsItemText == "" ? "something you do not have" : NeedsItemText)}.";
         return Check(user, target);
     }
 
