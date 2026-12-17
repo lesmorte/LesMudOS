@@ -1541,7 +1541,7 @@ def lint_skill_data(lib, everything, report):
     """
     Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20; AfterMissSeconds from 1 to 60; the opener's cap
     (OpenerCapBase 1 to 200, OpenerCapPerLevel and OpenerCapFloor 0 to 100); a low_share (1 to 99) comes with a low_factor above 0; a skill that uses up an item
-    names it for the refusal (a warning); the trait mods glancing (1 to 100), block_stagger (1 to 30) and damage_vs_TAG (TAG a registered tag of a family a rule reads).
+    names it for the refusal (a warning); an Element is one of the active element tags; the trait mods glancing (1 to 100), block_stagger (1 to 30) and damage_vs_TAG (TAG a registered tag of a family a rule reads).
     """
     reg = read_registry(lib)
     for p in everything:
@@ -1567,6 +1567,11 @@ def lint_skill_data(lib, everything, report):
         if any(is_id(toks[k], "ConsumesItem") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))) \
                 and not any(is_id(toks[k], "NeedsItemText") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))):
             report(p, 26, WARN, "ConsumesItem has no NeedsItemText: the refusal cannot name the item")
+        for k in range(len(toks)):
+            if is_id(toks[k], "Element") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None:
+                word = toks[k + 2][1].raw
+                if word != "" and (word not in reg[0].get("element", (0, 0, 0, []))[3] or not reg[0]["element"][1]):
+                    report(p, 26, ERROR, f'Element "{word}" is not an element a rule reads (the active element tags of /secure/tags: {" ".join(reg[0].get("element", (0, 0, 0, []))[3])})')
         for key, value in mod_assignments(toks):
             if key == "glancing" and not (1 <= value <= 100):
                 report(p, 26, ERROR, f'Mods["glancing"] = {value:g}: a percent from 1 to 100')

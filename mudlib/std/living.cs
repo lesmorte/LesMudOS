@@ -58,6 +58,8 @@ public class CombatAction
     public int MaxTargets = 1;
     /// <summary>Against a target below LowShare percent of its maximum Vitality the damage factor is LowFactor in place of DamageFactor (0: no such rule).</summary>
     public double LowShare, LowFactor = 1.0;
+    /// <summary>The element of the skill's damage ("fire", "frost", "shock", "holy", "shadow"), "" for none. The target's code sees it as the damage's kind; nothing else changes.</summary>
+    public string Element = "";
     /// <summary>The id of an item the skill uses up when it begins ("" for none).</summary>
     public string ConsumeItem = "";
 }
@@ -81,6 +83,8 @@ public class TimedEffect
     public ObjectRef? TickFrom;
     /// <summary>The line the bearer reads at each tick ("{name}" and "{amount}" filled in); "" for the default.</summary>
     public string TickWording = "";
+    /// <summary>The kind (an element) of a damage tick, "" for none.</summary>
+    public string TickKind = "";
     /// <summary>Which placing of the effect a pending tick belongs to (a replaced effect's ticks do nothing).</summary>
     public int Generation;
     /// <summary>A one-shot: the event that uses up a charge ("incoming_blow", "outgoing_blow" or "lethal"), the charges left (0: not a one-shot), its numbers and its lines.</summary>
@@ -542,10 +546,13 @@ public abstract class Living : Thing
     /// Armour does not apply (the damage is not a blow); a death by it is the ordinary death, with the call's source as the killer.  It does not look at the room: a caller
     /// that must not hurt anyone in a Safe room asks QuerySafe first (tests/damage_test.py).
     /// </summary>
-    public void TakeDamage(int amount, ObjectRef? from)
+    public void TakeDamage(int amount, ObjectRef? from) => TakeDamage(amount, from, "");
+
+    /// <summary>As above, naming the damage's kind (an element: "fire", "frost", "shock", "holy" or "shadow"; see ApplyDamage).</summary>
+    public void TakeDamage(int amount, ObjectRef? from, string kind)
     {
         if (Dead) return;
-        var applied = ApplyDamage(amount, from);
+        var applied = ApplyDamage(amount, from, kind);
         if (applied >= 0)
         {
             if (from != null && from.IsAlive && from != Self && from.Call<string>("DamageNote", applied, true) is { Length: > 0 } dealt) TellObject(from, dealt.TrimStart() + "\n");
@@ -561,9 +568,34 @@ public abstract class Living : Thing
     /// that the caller can first say what happened. Returns the damage actually applied (after absorption, and no more than the
     /// Vitality the creature had), or -1 if nothing could be done (already dead, or no damage).
     /// </summary>
-    public int ApplyDamage(int amount, ObjectRef? from)
+    public int ApplyDamage(int amount, ObjectRef? from) => ApplyDamage(amount, from, "");
+
+    private string lastDamageKind = "";
+
+    /// <summary>The kind of the damage this creature last took: an element ("fire"), a physical type ("slashing") or "" for damage that names none. Read-only.</summary>
+    public string QueryLastDamageKind() => lastDamageKind;
+
+    /// <summary>
+    /// The damage's kind as the target may see it: a name of the element family ("fire", "frost", "shock", "holy", "shadow") or of the physical damage family
+    /// ("blunt", "slashing", "piercing") of /secure/tags; anything else is read as "" (a kind is never a free word). It changes nothing about the damage: no creature
+    /// has a weakness or a resistance to an element. The target's code sees it in OnDamaged and in QueryLastDamageKind.
+    /// </summary>
+    private string CleanKind(string? kind)
+    {
+        if (string.IsNullOrEmpty(kind) || kind.Length > 16) return "";
+        var tags = LoadObject("/secure/tags");
+        return tags.Call<string>("QueryFamilyOf", kind) is "element" or "damage" && tags.Call<bool>("QueryIsActive", kind) ? kind : "";
+    }
+
+    /// <summary>Called, after Vitality was lost, with what was lost, the kind of the damage ("" for none) and who dealt it. Override it to react to an element; it cannot change the damage.</summary>
+    protected virtual void OnDamaged(int applied, string kind, ObjectRef? from) { }
+
+    /// <summary>As above, naming the damage's kind (see CleanKind).</summary>
+    public int ApplyDamage(int amount, ObjectRef? from, string kind)
     {
         if (Dead || amount <= 0) return -1;
+        kind = CleanKind(kind);
+        lastDamageKind = kind;
         ForgetDamageIfRecovered();
         if (from != null && from.IsAlive && from != Self && Environment(from) == Environment()) AddEnemy(from);
         amount = Absorb(amount);
@@ -579,6 +611,7 @@ public abstract class Living : Thing
             applied = Math.Max(0, before - Vitality);
             if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter")) damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
             Engaged();
+            if (applied > 0) OnDamaged(applied, kind, from);
             return applied;
         }
         // A player's damage is recorded as the Vitality actually lost, for the sharing of experience.
@@ -586,6 +619,7 @@ public abstract class Living : Thing
             damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
         Vitality -= amount;
         Engaged();
+        if (applied > 0) OnDamaged(applied, kind, from);
         return applied;
     }
 
@@ -843,7 +877,11 @@ public abstract class Living : Thing
         AddTickEffect(id, name, seconds, tickSeconds, amount, from, "");
 
     /// <summary>As above, with the line the bearer reads at each tick: "{name}" and "{amount}" are filled in ("" for the default: "{name} soothes you. (+N Vitality)" or "{name} hurts you.").</summary>
-    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording)
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording) =>
+        AddTickEffect(id, name, seconds, tickSeconds, amount, from, wording, "");
+
+    /// <summary>As above, with the damage's kind (an element; see ApplyDamage) for a damage tick.</summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording, string kind)
     {
         if (Dead || !Self.IsAlive || !TrustedEffectCaller() || string.IsNullOrEmpty(id) || id.Length > 40 || (name ?? "").Length > 60 || (wording ?? "").Length > 200) return false;
         if (amount == 0 || Math.Abs(amount) > MaxTickAmount || tickSeconds < 1 || seconds < tickSeconds || seconds > MaxTickDuration || seconds / tickSeconds > MaxTicks) return false;
@@ -853,7 +891,7 @@ public abstract class Living : Thing
         var effect = new TimedEffect
         {
             Id = id, Name = name ?? id, Until = TimeMs() + (seconds / tickSeconds) * tickSeconds * 1000L, TickSeconds = tickSeconds, TickAmount = amount,
-            TicksLeft = seconds / tickSeconds, TickFrom = from, TickWording = wording ?? "", Generation = ++tickGeneration,
+            TicksLeft = seconds / tickSeconds, TickFrom = from, TickWording = wording ?? "", TickKind = amount < 0 ? CleanKind(kind) : "", Generation = ++tickGeneration,
         };
         effects[id] = effect;
         var generation = effect.Generation;
@@ -884,7 +922,7 @@ public abstract class Living : Thing
             return;
         }
         if (Environment() is { } room && room.Call<bool>("QuerySafe")) return; // no damage in a place where nobody may be hurt
-        var applied = ApplyDamage(-effect.TickAmount, from);
+        var applied = ApplyDamage(-effect.TickAmount, from, effect.TickKind);
         if (applied >= 0)
         {
             var line = effect.TickWording != "" ? effect.TickWording.Replace("{name}", name).Replace("{amount}", applied.ToString()) : $"{name} hurts you.";
@@ -1893,7 +1931,7 @@ public abstract class Living : Thing
         }
 
         // The damage is applied first, so that the lines can say how much of it really was; the death waits until they are told.
-        var applied = Math.Max(0, target.Call<int>("ApplyDamage", damage, Self));
+        var applied = Math.Max(0, target.Call<int>("ApplyDamage", damage, Self, action.Element != "" ? action.Element : action.Damage != "" ? action.Damage : AttackTag("damage")));
         // The wording follows the damage really dealt (not what a dying target had left to lose beyond it) as a share of the target's
         // MAXIMUM Vitality: under 10% scratch/graze, under 25% hit/shoot, under 40% hit hard/shoot squarely, from 40% smash brutally/clean through.
         var share = applied * 100 / Math.Max(1, target.Call<int>("QueryMaxVitality"));
@@ -2361,7 +2399,7 @@ public abstract class Living : Thing
             ToHitBonus = skill.Call<int>("QueryToHitBonusFor", Self), CritChance = skill.Call<int>("QueryCritChanceFor", Self),
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
             Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
-            LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
+            Element = skill.Call<string>("QueryElement") ?? "", LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
             WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.

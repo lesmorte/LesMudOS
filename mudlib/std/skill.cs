@@ -85,6 +85,10 @@ public abstract class Skill : MudObject
     /// fight on, the user sneaking). Used any other way it is refused before anything is paid or begun. Such a blow is an opener: the cap below applies to it.
     /// </summary>
     protected bool FromHidingOnly;
+    /// <summary>The element of the skill's damage: "fire", "frost", "shock", "holy" or "shadow" (the element family of /secure/tags), "" for none. An attack skill's blow
+    /// carries it as the damage's kind, which the target's code can read (Living.OnDamaged, QueryLastDamageKind); a spell passes it to TakeDamage and AddTickEffect itself
+    /// (QueryElement). Nothing else changes: no creature has a weakness or a resistance to it.</summary>
+    protected string Element = "";
     /// <summary>
     /// The opener's cap as data (what Aimed Shot overrides QueryOpenerCapPercent to say): the blow that starts the fight deals at most
     /// OpenerCapBase + OpenerCapPerLevel x d percent of the target's maximum Vitality (d: the user's level less the target's), never less than OpenerCapFloor
@@ -256,6 +260,7 @@ public abstract class Skill : MudObject
     public int QueryAfterMissSeconds() => AfterMissSeconds;
     public string QueryConsumesItem() => ConsumesItem;
     public bool QueryFromHidingOnly() => FromHidingOnly;
+    public string QueryElement() => Element;
 
     /// <summary>The damage factor when the attack starts the fight from hiding (the "ambush" Effect: Precision Strike), or 0 if it has no such bonus.</summary>
     public double QueryAmbushFactorFor(ObjectRef? user) => RankValue("ambush", RankOf(user));

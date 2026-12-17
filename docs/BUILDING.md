@@ -1421,6 +1421,12 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
         if (ranks > 0) who.Call("AddGold", ranks * 40);
 ```
 
+**Elements.** The `element` tag family (`fire`, `frost`, `shock`, `holy`, `shadow`) is active: a skill or spell may name one as the kind of its damage, and a creature, weapon or armour may carry one as a tag (the lint accepts it; the `affinity` words, weak-X, resists-X and immune-X, are still reserved).
+
+- An attack skill sets `Element = "fire";`: its blows carry it. A spell or any trusted code names it in the damage call: `target.Call("TakeDamage", 15, user, QueryElement())` or `ApplyDamage(amount, user, kind)`, and for a burn the eighth argument of `AddTickEffect` (`..., user, "", "shock")`. A word that is not an element or a physical type (`blunt`, `slashing`, `piercing`) is read as no kind.
+- It changes nothing about the damage. No creature has a weakness or a resistance, and a creature tagged with an element takes the same damage as one with none. The one thing it does is to be seen: a creature's own code overrides `protected override void OnDamaged(int applied, string kind, ObjectRef? from)` (called after the Vitality were lost, with "" for no kind), and anyone may ask `QueryLastDamageKind()`. A blow with no element carries its weapon's physical type, or "" for an unarmed one.
+- The lint reads `Element = "..."` of a skill and refuses a word that is not an active element tag.
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```
