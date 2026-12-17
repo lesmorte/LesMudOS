@@ -1663,7 +1663,7 @@ public abstract class Adventurer : QuestJournal
         foreach (var creature in unaware.ToList())
             if (creature.IsAlive && NoticeRoll(creature, false)) { Spotted(creature); stays = true; }
         if (stays) return false;
-        var cost = LoadObject("/skills/sneak").Call<int>("QueryRoomCostAt", Math.Max(1, QuerySkillRank("sneak")));
+        var cost = SneakRoomCost(LoadObject("/skills/sneak").Call<int>("QueryRoomCostAt", Math.Max(1, QuerySkillRank("sneak"))));
         if (!SpendResources(cost, 0))
         {
             sneaking = false;
@@ -1698,6 +1698,9 @@ public abstract class Adventurer : QuestJournal
         if (gone.Count > 0 && !QueryInCombat()) { sneaking = true; ArmSneakBeat(); }
         return gone;
     }
+
+    /// <summary>The Endurance a room costs a sneaker: the skill's number at their rank, changed by the trait mod sneak_cost (-1 is one less), never below 0.</summary>
+    private int SneakRoomCost(int basis) => Math.Max(0, basis + (int)Math.Round(QueryMod("sneak_cost")));
 
     /// <summary>The character did something loud: sneaking ends, and every creature that had not noticed them now has.</summary>
     protected void EndSneakLoud()
@@ -1751,7 +1754,7 @@ public abstract class Adventurer : QuestJournal
         if (QueryInCombat()) { Write("You cannot slip out of sight while you are fighting.\n"); return true; }
         LeaveRest();
         sneaking = true;
-        var cost = skill.Call<int>("QueryRoomCostAt", rank);
+        var cost = SneakRoomCost(skill.Call<int>("QueryRoomCostAt", rank));
         Write($"You begin to move quietly. Each room you enter costs {cost} Endurance.\n");
         return true;
     }
@@ -2683,7 +2686,7 @@ public abstract class Adventurer : QuestJournal
             var sneakRank = Math.Max(1, QuerySkillRank("sneak"));
             var sneakSkill = LoadObject("/skills/sneak");
             var notice = sneakSkill.Call<int>("QueryNoticeAt", sneakRank);
-            text.Append(sheet.Call<string>("Wrap", $"You are sneaking (rank {Skill.Roman(sneakRank)}): each room costs {sneakSkill.Call<int>("QueryRoomCostAt", sneakRank)} Endurance" + (notice != 0 ? $", and creatures notice you {-notice} points less often" : "") + $". ({{cmd}}sneak off{{/}} to stop)"));
+            text.Append(sheet.Call<string>("Wrap", $"You are sneaking (rank {Skill.Roman(sneakRank)}): each room costs {SneakRoomCost(sneakSkill.Call<int>("QueryRoomCostAt", sneakRank))} Endurance" + (notice != 0 ? $", and creatures notice you {-notice} points less often" : "") + $". ({{cmd}}sneak off{{/}} to stop)"));
         }
         if (WizUnseen()) text.Append(sheet.Call<string>("Wrap", "You are invisible: mortals and lower wizards cannot see you. ({cmd}vis{/} to be seen)"));
         if (QueryHiddenFromWho()) text.Append("You are keeping out of sight of the who list.\n");

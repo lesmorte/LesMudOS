@@ -336,6 +336,17 @@ public abstract class Living : Thing
     /// Healing from a spell: the base amount plus what the caster's traits add (Divine Knowledge) and Healing Power (Spirit and
     /// Insight), the percentages added together. Potions and food are not scaled. The one place spell healing is scaled.
     /// </summary>
+    /// <summary>As ScaleHealing, for healing given to someone: to another than oneself the trait mod healing_others_pct adds its percentage as well.</summary>
+    public int ScaleHealingFor(int amount, ObjectRef? target)
+    {
+        var scaled = ScaleHealing(amount);
+        return target == null || target == Self ? scaled : Math.Max(1, (int)Math.Round(scaled * (1 + QueryMod("healing_others_pct") / 100.0), MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>The seconds a named skill's effect lasts for this user: the skill's number, longer by the trait mod duration_pct_SKILLID (100 is twice as long). A skill asks it for each effect it places.</summary>
+    public int QueryScaledDuration(string skillId, int seconds) =>
+        Math.Max(1, (int)Math.Round(seconds * (1 + QueryMod("duration_pct_" + (skillId ?? "")) / 100.0), MidpointRounding.AwayFromZero));
+
     public int ScaleHealing(int amount) => Math.Max(1, (int)Math.Round(amount * (1 + (QueryMod("healing_pct") + QueryStat("healing_power")) / 100.0), MidpointRounding.AwayFromZero));
 
     /// <summary>
@@ -2394,11 +2405,17 @@ public abstract class Living : Thing
     {
         var focus = skill.Call<int>("QueryFocusCostFor", Self);
         if (skill.Call<string>("QueryKind") == "spell" && focus > 0) focus = Math.Max(1, (int)Math.Round(focus * (1 + QueryMod("spell_cost_pct") / 100.0), MidpointRounding.AwayFromZero));
+        // The trait mod cost_less_SKILLID takes a fixed amount off one named skill (Endurance and Focus), never below 1 for a cost that was above 0.
+        if (focus > 0) focus = Math.Max(1, focus - (int)Math.Round(QueryMod("cost_less_" + (skill.Call<string>("QueryId") ?? ""))));
         return focus;
     }
 
     /// <summary>The Endurance this creature is really charged for a skill at the rank it holds. No trait reduces it today; the casting and the list ask here so that one that did would show.</summary>
-    public int QueryEnduranceCharge(ObjectRef skill) => skill.Call<int>("QueryEnduranceCostFor", Self);
+    public int QueryEnduranceCharge(ObjectRef skill)
+    {
+        var cost = skill.Call<int>("QueryEnduranceCostFor", Self);
+        return cost > 0 ? Math.Max(1, cost - (int)Math.Round(QueryMod("cost_less_" + (skill.Call<string>("QueryId") ?? "")))) : cost;
+    }
 
     /// <summary>
     /// Use a skill or spell as an action on the clock. The skill file supplies the numbers (Preparation, Recovery, the costs,

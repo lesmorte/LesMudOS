@@ -1589,8 +1589,11 @@ def lint_skill_data(lib, everything, report):
                 report(p, 26, ERROR, f'Mods["glancing"] = {value:g}: a percent from 1 to 100')
             if key == "block_stagger" and not (1 <= value <= 30):
                 report(p, 26, ERROR, f'Mods["block_stagger"] = {value:g}: seconds from 1 to 30')
-            if key.startswith("damage_vs_") and reg is not None:
-                tag = key[len("damage_vs_"):].replace("_", "-")
+            if key in ("shop_pay_pct", "shop_sell_pct") and not (-50 <= value <= 100):
+                report(p, 26, ERROR, f'Mods["{key}"] = {value:g}: a percent from -50 to 100')
+            prefix = next((x for x in ("damage_vs_", "corpse_quality_") if key.startswith(x)), None)
+            if prefix and reg is not None:
+                tag = key[len(prefix):].replace("_", "-")
                 f = family_of(reg, tag)
                 if f is None:
                     report(p, 26, ERROR, f'Mods["{key}"]: tag "{tag}" is not registered in /secure/tags')

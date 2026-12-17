@@ -1439,6 +1439,20 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 
 **A room's rest speed.** `room.Call<bool>("SetRestBoost", 1.5, 120)` (trusted game code: a skill, an object of `/domains`): for 120 seconds everyone who rests in that room rests 1.5 times faster again (factor above 1 and up to 5; 1 to 3600 seconds). One at a time per room: a weaker factor than the one running is refused (false), an equal one only extends it, a stronger one replaces it. The rest line ("You sit down to rest. The place is restful.") and `score` ("... times as fast (the place is restful: ...") show it. `QueryRestBoost()` and `QueryRestBoostLeft()` read it. Not saved.
 
+**Trait mods that were gaps** (each `Mods["key"] = n;` of a trait, or an effect's mods; all default to nothing).
+
+| Mod | Effect | Where it is read |
+|---|---|---|
+| `weapon_reaction_reduction` (existing) | takes that much off a weapon's reaction modifier, never below 0 | `QueryItemReaction` |
+| `shop_pay_pct` | percent change to what the character pays a shopkeeper (-10 is a tenth cheaper), shown in `browse`, `value NAME`, the picker's cost text and charged by `buy` | `/std/shopkeeper` |
+| `shop_sell_pct` | percent change to what a shopkeeper pays the character (20 is a fifth more), in `sell` and `value` | `/std/shopkeeper` |
+| `sneak_cost` | Endurance a room costs a sneaker, added to the Sneak skill's number (-1 is one less, never below 0); in `sneak`, `score` and the move | `/std/adventurer` |
+| `corpse_quality_TAG` | quality steps added (or taken off) when skinning or butchering a corpse of a creature carrying the tag (clamped to 2 steps, never above the table's top) | `/secure/crafting` |
+| `healing_others_pct` | percent more for healing given to someone else: `ScaleHealingFor(amount, target)` (`ScaleHealing` is unchanged) | `/std/living`; a spell calls it |
+| `duration_pct_SKILLID` | percent longer for the effects of that skill: a skill writes `Lasting(user, 20)` for each duration it places | `/std/skill`, `QueryScaledDuration` |
+| `cost_less_SKILLID` | a fixed amount off that skill's Endurance and Focus cost (never below 1 for a cost above 0), in use, the check and the list | `/std/living` |
+| `damage_while_EFFECTID` | see above (damage while an effect is on) | `/std/living` |
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```

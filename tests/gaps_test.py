@@ -21,6 +21,7 @@ import testlib as t  # noqa: E402
 import lint_area  # noqa: E402
 import skilllib as k  # noqa: E402
 from skillconds_test import SNEAK  # noqa: E402
+import gaps_trade as g  # noqa: E402
 from skilllib import check, D  # noqa: E402
 
 RES = '''        Reaction = true; Target = "friend"; Effect("wait", 3);'''
@@ -93,9 +94,12 @@ FEEL = '''    protected override void OnDamaged(int applied, string kind, Object
         foreach (var u in Users().Where(u => Environment(u) == Environment())) TellObject(u, $"FELT {applied} {(kind == "" ? "none" : kind)}\\n");
     }
 '''
-MAIN_SKILLS = ("gp_shove", "gp_steady", "gp_aim", "gp_interrupt", "gp_strike", "gp_plain", "gp_surge", "gp_vanish", "gp_exert")
+MAIN_SKILLS = ("gp_shove", "gp_steady", "gp_aim", "gp_interrupt", "gp_strike", "gp_plain", "gp_surge", "gp_vanish", "gp_exert", "gp_mend", "gp_ward", "gp_costly")
 MAIN = k.calling("GpMainClass", "gpmain", skills=MAIN_SKILLS)
 FORGIVER = k.calling("GpForgiverClass", "gpforgiver", skills=MAIN_SKILLS, traits=("gp_forgive",))
+PLAINC = k.calling("GpPlainClass", "gpplain", skills=MAIN_SKILLS + ("sneak",), extra='Kit.Add("/domains/sktest/maul");')
+KNACKC = k.calling("GpKnackClass", "gpknack", skills=MAIN_SKILLS + ("sneak",), traits=("gp_knack",), extra='Kit.Add("/domains/sktest/maul");')
+SNEAK3 = SNEAK.replace("QueryRoomCostAt(int rank) => 1", "QueryRoomCostAt(int rank) => 3")
 SURGING = k.calling("GpSurgingClass", "gpsurging", skills=MAIN_SKILLS, traits=("gp_surger",))
 
 DUMMY = k.monster("GpDummy", "dummy", vitality=5000, extra="Armor = -100; NoRecovery = true;")
@@ -160,7 +164,7 @@ def piece_b(run, chief):
     for ident in ("feldummy", "felbeast"):
         chief.command("clone " + D + ident)
     # ---- flat bonus damage, its element, another amount against a tag
-    out = alice.command("strike feldummy") + t.quiet(alice, 0.5)
+    out = alice.command("strike feldummy") + t.quiet(alice, 7.0)
     plain = felt(out)
     check("bonus: a blow with a fixed bonus of 40 (the fists do 2 to 5)", f"{plain and 42 <= plain[0][0] <= 70}", "True")
     check("bonus: and carries its own element as the damage's kind", f"{plain[0][1]}", "holy")
@@ -175,7 +179,7 @@ def piece_b(run, chief):
     # ---- extra damage while a named effect is on the user
     t.quiet(alice, 3.5)
     alice.command("surge")
-    t.quiet(alice, 3.5)
+    t.quiet(alice, 5.0)
     out = alice.command("plain feldummy") + t.quiet(alice, 0.5)
     on = felt(out)
     check("while: with the named effect on, a trait adds 30 to the blow", f"{on and 32 <= on[0][0] <= 60}", "True")
@@ -243,17 +247,21 @@ def piece_c(run, chief):
 
 def main():
     run = k.Run("gaps")
-    for name, src in (("gpmain", MAIN), ("gpforgiver", FORGIVER), ("gpsurging", SURGING)):
+    for name, src in (("gpmain", MAIN), ("gpforgiver", FORGIVER), ("gpsurging", SURGING), ("gpplain", PLAINC), ("gpknack", KNACKC)):
         run.write("/classes/" + name, src)
-    for name, src in (("gp_shove", SHOVE), ("gp_steady", STEADY), ("gp_aim", AIM), ("gp_interrupt", INTERRUPT), ("gp_forgive", FORGIVE), ("gp_strike", STRIKE), ("gp_plain", PLAIN), ("gp_surge", SURGE), ("gp_vanish", VANISH), ("gp_surger", SURGER), ("sneak", SNEAK), ("gp_exert", EXERT)):
+    for name, src in (("gp_shove", SHOVE), ("gp_steady", STEADY), ("gp_aim", AIM), ("gp_interrupt", INTERRUPT), ("gp_forgive", FORGIVE), ("gp_strike", STRIKE), ("gp_plain", PLAIN), ("gp_surge", SURGE), ("gp_vanish", VANISH), ("gp_surger", SURGER), ("sneak", SNEAK3), ("gp_exert", EXERT), ("gp_mend", g.MEND), ("gp_ward", g.WARD), ("gp_costly", g.COSTLY), ("gp_knack", g.KNACK)):
         run.write("/skills/" + name, src)
-    for name, src in (("dummy", DUMMY), ("biter", BITER), ("windy", WINDY), ("feldummy", FELDUMMY), ("felbeast", FELBEAST), ("probe", PROBE), ("camper", CAMPER)):
+    for name, src in (("dummy", DUMMY), ("biter", BITER), ("windy", WINDY), ("feldummy", FELDUMMY), ("felbeast", FELBEAST), ("probe", PROBE), ("camper", CAMPER), ("maul", g.MAUL), ("gem", g.GEM), ("shop", g.SHOP), ("cleaver", g.CLEAVER), ("hare", g.HARE)):
         run.write(D + name, src)
+    os.makedirs(os.path.join(run.mudlib, "crafting"), exist_ok=True)
+    run.write("/crafting/gp_beasts", g.BEASTS)
+    run.write("/domains/sktest/hall", g.GPHALL)
     try:
         chief = run.start()
         piece_a(run, chief)
         piece_b(run, chief)
         piece_c(run, chief)
+        g.piece_d(run, chief)
     except BaseException:
         run.abort()
         raise

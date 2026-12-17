@@ -265,6 +265,9 @@ public abstract class Skill : MudObject
     public string QueryConsumesItem() => ConsumesItem;
     public bool QueryFromHidingOnly() => FromHidingOnly;
     public string QueryElement() => Element;
+
+    /// <summary>The seconds an effect of this skill lasts for this user: seconds, longer by their mod duration_pct_ + this skill's id. Use it for every duration a Resolve places.</summary>
+    protected int Lasting(ObjectRef user, int seconds) => user.Call<int>("QueryScaledDuration", QueryId(), seconds);
     public int QueryBonusDamage() => BonusDamage;
     public int QueryBonusVsAmount() => BonusVsAmount;
     public string QueryBonusElement() => BonusElement;

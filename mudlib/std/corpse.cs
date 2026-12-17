@@ -130,6 +130,7 @@ public class Corpse : Thing
         creatureBoss = deceased.Call<bool>("QueryBoss");
         creatureXp = deceased.Call<int>("QueryXpValue");
         noSummons = deceased.Call<bool>("QueryNoSummons");
+        creatureTags = (deceased.Call<List<string>>("QueryTags") ?? new List<string>()).Take(16).ToList();
         skinKind = Clean(deceased.Call<string>("get_Skin"));
         bloodKind = Clean(deceased.Call<string>("get_Blood"));
         meatKind = Clean(deceased.Call<string>("get_Meat"));
@@ -154,6 +155,11 @@ public class Corpse : Thing
     }
 
     private static string Clean(string? kind) => (kind ?? "").Trim().ToLowerInvariant();
+
+    private List<string> creatureTags = new();
+
+    /// <summary>The tags the creature carried when it died (a copy).</summary>
+    public List<string> QueryCreatureTags() => new(creatureTags);
 
     public string QueryCreatureKind() => creatureKind;
 
