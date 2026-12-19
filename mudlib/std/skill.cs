@@ -65,6 +65,40 @@ public abstract class Skill : MudObject
     /// {their} shield into {target}"). The sentence takes the usual suffixes (a critical hit, a block, the verbose damage note).
     /// </summary>
     protected List<string> BlowWords = new();
+    /// <summary>
+    /// The most enemies one use strikes (an attack skill) or may be applied to (a spell, through Living.TargetsForSkill): the named target first, then other
+    /// enemies in the room, those already fighting the user before those that are not, up to this many. Each has its own dodge, hit, critical and block
+    /// rolls and its own saving throw, and DamageFactor applies to each. A creature not yet in the fight joins it. Never a target the user may not fight.
+    /// 1 (the default) is the ordinary single target.
+    /// </summary>
+    protected int MaxTargets = 1;
+    /// <summary>
+    /// If above 0, the skill may be used only within this many seconds after an enemy's blow missed its user or was dodged by them (the engine keeps the
+    /// time of the last such blow; a blow that landed, even in part, does not count).
+    /// </summary>
+    protected int AfterMissSeconds;
+    /// <summary>If not empty, the user must carry an item that answers to this id (not worn or wielded), and one of it is used up when the skill is used. NeedsItemText names it in the refusal ("a cloth strip").</summary>
+    protected string ConsumesItem = "";
+    protected string NeedsItemText = "";
+    /// <summary>
+    /// True for a skill that may be used only as the blow that starts a fight from hiding (the same detection as Effect("ambush"): the user's own command, no
+    /// fight on, the user sneaking). Used any other way it is refused before anything is paid or begun. Such a blow is an opener: the cap below applies to it.
+    /// </summary>
+    protected bool FromHidingOnly;
+    /// <summary>The element of the skill's damage: "fire", "frost", "shock", "holy" or "shadow" (the element family of /secure/tags), "" for none. An attack skill's blow
+    /// carries it as the damage's kind, which the target's code can read (Living.OnDamaged, QueryLastDamageKind); a spell passes it to TakeDamage and AddTickEffect itself
+    /// (QueryElement). Nothing else changes: no creature has a weakness or a resistance to it.</summary>
+    protected string Element = "";
+    /// <summary>A fixed amount added to the weapon blow of an attack skill (BonusDamage), with its own element (BonusElement, used when Element is empty), and a different
+    /// amount against targets that carry the tag BonusTag (BonusVsAmount). 0 and "": none.</summary>
+    protected int BonusDamage, BonusVsAmount;
+    protected string BonusElement = "", BonusTag = "";
+    /// <summary>
+    /// The opener's cap as data (what Aimed Shot overrides QueryOpenerCapPercent to say): the blow that starts the fight deals at most
+    /// OpenerCapBase + OpenerCapPerLevel x d percent of the target's maximum Vitality (d: the user's level less the target's), never less than OpenerCapFloor
+    /// percent, and no cap once that reaches 100. OpenerCapBase 0 (the default) means none. The skill needs an "opener" or FromHidingOnly to be an opener.
+    /// </summary>
+    protected int OpenerCapBase, OpenerCapPerLevel, OpenerCapFloor;
 
     // ---- Ranks (docs/specs/skill-ranks.md) ----
     // Every active skill has ranks I, II, III ... The rank I numbers are the fields above (and Effect lines for numbers of the skill's
@@ -84,7 +118,7 @@ public abstract class Skill : MudObject
     /// <summary>The skill's own rank I numbers by name ("min" 6, "max" 9, "heal" 8), for what the fields above do not hold.</summary>
     protected readonly Dictionary<string, double> Effects = new();
     /// <summary>Numbers that a rank does not change unless a row names them ("hits", "range", "seconds").</summary>
-    protected readonly HashSet<string> FixedKeys = new() { "hits", "wait" };
+    protected readonly HashSet<string> FixedKeys = new() { "hits", "wait", "low_share" };
     private readonly Dictionary<int, Dictionary<string, double>> rankRows = new();
     private readonly Dictionary<int, string> rankTitles = new();
 
@@ -210,14 +244,43 @@ public abstract class Skill : MudObject
     /// <summary>The damage factor when the skill is the action that starts the fight (the "opener" Effect), or 0 if it has no such bonus.</summary>
     public double QueryOpenerFactorFor(ObjectRef? user) => RankValue("opener", RankOf(user));
 
-    /// <summary>The most, in percent of the target's maximum Vitality, the opener (the action that starts the fight) may deal to a target levelDiff levels below the user (negative: above); 0: no cap. Only Aimed Shot has one.</summary>
-    public virtual int QueryOpenerCapPercent(int levelDiff) => 0;
+    /// <summary>
+    /// The most, in percent of the target's maximum Vitality, the opener (the action that starts the fight) may deal to a target levelDiff levels below the user
+    /// (negative: above); 0: no cap. A skill may override it, or set OpenerCapBase, OpenerCapPerLevel and OpenerCapFloor.
+    /// </summary>
+    public virtual int QueryOpenerCapPercent(int levelDiff)
+    {
+        if (OpenerCapBase <= 0) return 0;
+        var share = Math.Max(OpenerCapFloor, OpenerCapBase + OpenerCapPerLevel * levelDiff);
+        return share >= 100 ? 0 : share;
+    }
+
+    /// <summary>The target's Vitality, in percent of its maximum, below which the skill's damage factor is its "low_factor" (Effect("low_share", 25)); 0: never.</summary>
+    public double QueryLowShareFor(ObjectRef? user) => RankValue("low_share", RankOf(user));
+
+    /// <summary>The damage factor against a target below the low share (Effect("low_factor", 3.0)); it replaces the ordinary factor.</summary>
+    public double QueryLowFactorFor(ObjectRef? user) => RankValue("low_factor", RankOf(user));
+
+    public int QueryAfterMissSeconds() => AfterMissSeconds;
+    public string QueryConsumesItem() => ConsumesItem;
+    public bool QueryFromHidingOnly() => FromHidingOnly;
+    public string QueryElement() => Element;
+
+    /// <summary>The seconds an effect of this skill lasts for this user: seconds, longer by their mod duration_pct_ + this skill's id. Use it for every duration a Resolve places.</summary>
+    protected int Lasting(ObjectRef user, int seconds) => user.Call<int>("QueryScaledDuration", QueryId(), seconds);
+    public int QueryBonusDamage() => BonusDamage;
+    public int QueryBonusVsAmount() => BonusVsAmount;
+    public string QueryBonusElement() => BonusElement;
+    public string QueryBonusTag() => BonusTag;
 
     /// <summary>The damage factor when the attack starts the fight from hiding (the "ambush" Effect: Precision Strike), or 0 if it has no such bonus.</summary>
     public double QueryAmbushFactorFor(ObjectRef? user) => RankValue("ambush", RankOf(user));
 
     /// <summary>The skill's own blow wording (see BlowWords): none, one entry for every rung, or four. A copy.</summary>
     public List<string> QueryBlowWords() => BlowWords.Count is 1 or 4 && BlowWords.All(w => w.Split('|').Length == 3) ? new List<string>(BlowWords) : new List<string>();
+
+    /// <summary>The most targets one use reaches (1: one).</summary>
+    public int QueryMaxTargets() => Math.Max(1, MaxTargets);
 
     /// <summary>Is this a reaction (used off the clock, with a wait of its own and the shared lock)?</summary>
     public bool QueryReaction() => Reaction;
@@ -271,6 +334,10 @@ public abstract class Skill : MudObject
             return $"{Title} needs {(NeedsWeaponText == "" ? "a fitting weapon" : NeedsWeaponText)} in your hands.";
         if (NeedsShield && !user.Call<bool>("QueryHasShield")) return $"{Title} needs a shield.";
         if (NeedsUnarmed && user.Call<string>("QueryWeaponCategory") != "") return $"{Title} can only be done unarmed.";
+        if (AfterMissSeconds > 0 && !user.Call<bool>("QueryAvoidedWithin", AfterMissSeconds))
+            return $"{Title} can only be used within {AfterMissSeconds} second{(AfterMissSeconds == 1 ? "" : "s")} of an enemy's blow missing you.";
+        if (ConsumesItem != "" && !user.Call<bool>("QueryHasUsable", ConsumesItem))
+            return $"{Title} needs {(NeedsItemText == "" ? "something you do not have" : NeedsItemText)}.";
         return Check(user, target);
     }
 

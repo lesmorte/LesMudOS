@@ -79,6 +79,35 @@ public abstract class PlayerClass : MudObject
     /// <summary>A skill that the class gives only when the character reaches this level (and at once, at rank I, if the class is taken later).</summary>
     protected void SkillAt(string skillId, int level) => SkillLevels[skillId] = level;
 
+    /// <summary>The level at which each trait is given; a trait not named here is given at once.</summary>
+    protected Dictionary<string, int> TraitLevels = new();
+
+    /// <summary>A trait that the class gives only when the character reaches this level (and at once if the class is taken later).</summary>
+    protected void TraitAt(string traitId, int level) => TraitLevels[traitId] = level;
+
+    private readonly List<string> forkIds = new();
+    private readonly Dictionary<string, (int Level, string First, string Second)> forks = new();
+
+    /// <summary>
+    /// A fork: at that level the character may take ONE of two skills, spells or traits (ids in /skills; either side may be of any kind). Until the
+    /// character chooses, neither is had; the choice is saved on the character. A fork's id is its own (unique among all classes); the two sides are
+    /// given by the fork alone, not also by Skills, Traits, SkillAt or TraitAt. docs/BUILDING.md, "Forks".
+    /// </summary>
+    protected void Fork(string id, int level, string first, string second)
+    {
+        if (string.IsNullOrEmpty(id) || forks.ContainsKey(id)) return;
+        forkIds.Add(id);
+        forks[id] = (level, first ?? "", second ?? "");
+    }
+
+    /// <summary>The ids of the class's forks, in the order they were declared.</summary>
+    public List<string> QueryForks() => new(forkIds);
+    public int QueryForkLevel(string id) => forks.TryGetValue(id ?? "", out var f) ? f.Level : 0;
+    public string QueryForkFirst(string id) => forks.TryGetValue(id ?? "", out var f) ? f.First : "";
+    public string QueryForkSecond(string id) => forks.TryGetValue(id ?? "", out var f) ? f.Second : "";
+    /// <summary>The level at which the class gives a trait: 0 (at once) for a trait it names no level for.</summary>
+    public int QueryTraitLevel(string traitId) => TraitLevels.GetValueOrDefault(traitId ?? "", 0);
+
     // The resources (docs/ATTRIBUTES.md section 2): maximum = base + per-level x Level + attributes. An archetype names all six;
     // a later class may name its own. -1 means the class names none: the previous class's number stands, and an archetype that
     // names none has the Adventurer's (10 / 8, 50 / 2, 50 / 2).

@@ -54,6 +54,17 @@ public class CombatAction
     public bool Spoilable;
     /// <summary>The action is the opener (the shot that starts the fight at its opener factor): its skill may cap the damage (Aimed Shot, level-scaled).</summary>
     public bool Opener;
+    /// <summary>Enemies one use of an attack action strikes, the named target first (a skill's MaxTargets); 1: one.</summary>
+    public int MaxTargets = 1;
+    /// <summary>Against a target below LowShare percent of its maximum Vitality the damage factor is LowFactor in place of DamageFactor (0: no such rule).</summary>
+    public double LowShare, LowFactor = 1.0;
+    /// <summary>The element of the skill's damage ("fire", "frost", "shock", "holy", "shadow"), "" for none. The target's code sees it as the damage's kind; nothing else changes.</summary>
+    public string Element = "";
+    /// <summary>A fixed amount added to the weapon's blow, and the amount instead against a target carrying BonusTag (BonusVsAmount). Its element, when the skill has none of its own, is Element.</summary>
+    public int BonusDamage, BonusVsAmount;
+    public string BonusTag = "";
+    /// <summary>The id of an item the skill uses up when it begins ("" for none).</summary>
+    public string ConsumeItem = "";
 }
 
 /// <summary>
@@ -69,6 +80,21 @@ public class TimedEffect
     public double SpeedFactor = 1.0;
     public int Absorb;
     public Dictionary<string, double> Mods = new();
+    /// <summary>A ticking effect: every TickSeconds the bearer regains (TickAmount above 0) or loses (below 0) that much Vitality, TicksLeft more times. 0: no tick.</summary>
+    public int TickSeconds, TickAmount, TicksLeft;
+    /// <summary>The creature that placed a ticking effect: credited with a death it causes.</summary>
+    public ObjectRef? TickFrom;
+    /// <summary>The line the bearer reads at each tick ("{name}" and "{amount}" filled in); "" for the default.</summary>
+    public string TickWording = "";
+    /// <summary>The kind (an element) of a damage tick, "" for none.</summary>
+    public string TickKind = "";
+    /// <summary>Which placing of the effect a pending tick belongs to (a replaced effect's ticks do nothing).</summary>
+    public int Generation;
+    /// <summary>A one-shot: the event that uses up a charge ("incoming_blow", "outgoing_blow" or "lethal"), the charges left (0: not a one-shot), its numbers and its lines.</summary>
+    public string Event = "";
+    public int Charges;
+    public Dictionary<string, double> Shot = new();
+    public string ShotWording = "";
 }
 
 /// <summary>
@@ -310,6 +336,17 @@ public abstract class Living : Thing
     /// Healing from a spell: the base amount plus what the caster's traits add (Divine Knowledge) and Healing Power (Spirit and
     /// Insight), the percentages added together. Potions and food are not scaled. The one place spell healing is scaled.
     /// </summary>
+    /// <summary>As ScaleHealing, for healing given to someone: to another than oneself the trait mod healing_others_pct adds its percentage as well.</summary>
+    public int ScaleHealingFor(int amount, ObjectRef? target)
+    {
+        var scaled = ScaleHealing(amount);
+        return target == null || target == Self ? scaled : Math.Max(1, (int)Math.Round(scaled * (1 + QueryMod("healing_others_pct") / 100.0), MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>The seconds a named skill's effect lasts for this user: the skill's number, longer by the trait mod duration_pct_SKILLID (100 is twice as long). A skill asks it for each effect it places.</summary>
+    public int QueryScaledDuration(string skillId, int seconds) =>
+        Math.Max(1, (int)Math.Round(seconds * (1 + QueryMod("duration_pct_" + (skillId ?? "")) / 100.0), MidpointRounding.AwayFromZero));
+
     public int ScaleHealing(int amount) => Math.Max(1, (int)Math.Round(amount * (1 + (QueryMod("healing_pct") + QueryStat("healing_power")) / 100.0), MidpointRounding.AwayFromZero));
 
     /// <summary>
@@ -523,10 +560,13 @@ public abstract class Living : Thing
     /// Armour does not apply (the damage is not a blow); a death by it is the ordinary death, with the call's source as the killer.  It does not look at the room: a caller
     /// that must not hurt anyone in a Safe room asks QuerySafe first (tests/damage_test.py).
     /// </summary>
-    public void TakeDamage(int amount, ObjectRef? from)
+    public void TakeDamage(int amount, ObjectRef? from) => TakeDamage(amount, from, "");
+
+    /// <summary>As above, naming the damage's kind (an element: "fire", "frost", "shock", "holy" or "shadow"; see ApplyDamage).</summary>
+    public void TakeDamage(int amount, ObjectRef? from, string kind)
     {
         if (Dead) return;
-        var applied = ApplyDamage(amount, from);
+        var applied = ApplyDamage(amount, from, kind);
         if (applied >= 0)
         {
             if (from != null && from.IsAlive && from != Self && from.Call<string>("DamageNote", applied, true) is { Length: > 0 } dealt) TellObject(from, dealt.TrimStart() + "\n");
@@ -542,19 +582,58 @@ public abstract class Living : Thing
     /// that the caller can first say what happened. Returns the damage actually applied (after absorption, and no more than the
     /// Vitality the creature had), or -1 if nothing could be done (already dead, or no damage).
     /// </summary>
-    public int ApplyDamage(int amount, ObjectRef? from)
+    public int ApplyDamage(int amount, ObjectRef? from) => ApplyDamage(amount, from, "");
+
+    private string lastDamageKind = "";
+
+    /// <summary>The kind of the damage this creature last took: an element ("fire"), a physical type ("slashing") or "" for damage that names none. Read-only.</summary>
+    public string QueryLastDamageKind() => lastDamageKind;
+
+    /// <summary>
+    /// The damage's kind as the target may see it: a name of the element family ("fire", "frost", "shock", "holy", "shadow") or of the physical damage family
+    /// ("blunt", "slashing", "piercing") of /secure/tags; anything else is read as "" (a kind is never a free word). It changes nothing about the damage: no creature
+    /// has a weakness or a resistance to an element. The target's code sees it in OnDamaged and in QueryLastDamageKind.
+    /// </summary>
+    private string CleanKind(string? kind)
+    {
+        if (string.IsNullOrEmpty(kind) || kind.Length > 16) return "";
+        var tags = LoadObject("/secure/tags");
+        return tags.Call<string>("QueryFamilyOf", kind) is "element" or "damage" && tags.Call<bool>("QueryIsActive", kind) ? kind : "";
+    }
+
+    /// <summary>Called, after Vitality was lost, with what was lost, the kind of the damage ("" for none) and who dealt it. Override it to react to an element; it cannot change the damage.</summary>
+    protected virtual void OnDamaged(int applied, string kind, ObjectRef? from) { }
+
+    /// <summary>As above, naming the damage's kind (see CleanKind).</summary>
+    public int ApplyDamage(int amount, ObjectRef? from, string kind)
     {
         if (Dead || amount <= 0) return -1;
+        kind = CleanKind(kind);
+        lastDamageKind = kind;
         ForgetDamageIfRecovered();
         if (from != null && from.IsAlive && from != Self && Environment(from) == Environment()) AddEnemy(from);
         amount = Absorb(amount);
         if (amount <= 0) return 0;
         var applied = Math.Min(amount, Vitality);
+        if (amount >= Vitality && LiveEffects().Any(e => e.Event == "lethal" && e.Charges > 0))
+        {
+            // A one-shot against death: the bearer is left at a share of the maximum instead.
+            var before = Vitality;
+            var left = Math.Max(1, (int)Math.Round(QueryMaxVitality() * LiveEffects().First(e => e.Event == "lethal" && e.Charges > 0).Shot.GetValueOrDefault("share") / 100.0, MidpointRounding.AwayFromZero));
+            Vitality = left;
+            UseShot("lethal", "{name} holds death back: you are left with {vitality} Vitality.", Vitality.ToString());
+            applied = Math.Max(0, before - Vitality);
+            if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter")) damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
+            Engaged();
+            if (applied > 0) OnDamaged(applied, kind, from);
+            return applied;
+        }
         // A player's damage is recorded as the Vitality actually lost, for the sharing of experience.
         if (from != null && from.IsAlive && from != Self && from.Call<bool>("IsPlayerCharacter"))
             damageDealt[from] = damageDealt.GetValueOrDefault(from) + applied;
         Vitality -= amount;
         Engaged();
+        if (applied > 0) OnDamaged(applied, kind, from);
         return applied;
     }
 
@@ -734,8 +813,12 @@ public abstract class Living : Thing
     {
         var now = TimeMs();
         foreach (var id in effects.Keys.ToList())
-            if (effects[id].Until <= now || (effects[id].Mods.Count == 0 && effects[id].Absorb <= 0 && Math.Abs(effects[id].SpeedFactor - 1.0) < 0.0001))
+        {
+            var e = effects[id];
+            if (e.Until <= now && e.Charges > 0) { ShotEnds(e, false); continue; } // a one-shot whose time ran out says so
+            if ((e.Until <= now && e.TicksLeft <= 0) || (e.Mods.Count == 0 && e.Absorb <= 0 && Math.Abs(e.SpeedFactor - 1.0) < 0.0001 && e.TickSeconds <= 0 && e.Charges <= 0))
                 effects.Remove(id);
+        }
         return effects.Values.ToList();
     }
 
@@ -777,6 +860,194 @@ public abstract class Living : Thing
     }
 
     public void RemoveEffect(string id) => effects.Remove(id);
+
+    /// <summary>
+    /// End every running effect of a skill: the effect whose id is the skill's id and those whose ids begin with the skill's id and a dot ("guard.ward"),
+    /// whatever kind (a timed effect, a tick, a one-shot). Returns how many were ended. Only trusted code may (a fork changed by a trainer calls it).
+    /// </summary>
+    public int EndEffectsOf(string skillId)
+    {
+        if (string.IsNullOrEmpty(skillId) || !TrustedEffectCaller()) return 0;
+        var gone = effects.Keys.Where(k => k == skillId || k.StartsWith(skillId + ".", StringComparison.Ordinal)).ToList();
+        foreach (var k in gone) effects.Remove(k);
+        return gone.Count;
+    }
+
+    // ---- Effects that tick (damage or healing over time) ----
+
+    private int tickGeneration;
+    private const int MaxTicks = 200, MaxTickAmount = 10000, MaxTickDuration = 3600;
+
+    /// <summary>
+    /// An effect that ticks: every tickSeconds the bearer loses (amount below 0) or regains (above 0) that much Vitality, for seconds in all (a whole number of
+    /// ticks: seconds / tickSeconds, the first after one tickSeconds). Damage goes through the normal damage path with armour NOT applied (an absorbing effect
+    /// still takes its share), and the one who placed it, from, is credited with the kill and its experience as for any other damage (it shares experience only
+    /// while in the room, alive and awake, as everyone does). A damage tick does nothing while the bearer stands in a Safe room, and a player's tick never
+    /// hurts another player. One effect to an id: a new one replaces the old. Healing over time of every kind (food, a skill) shares one slot: a new
+    /// healing effect replaces whatever healing effect the bearer has, whatever its id. Not saved; ends with the bearer's death. Only trusted code (a skill, an
+    /// item, a daemon of the game's own trees) may place one; false if it was refused or the numbers are out of range.
+    /// </summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from) =>
+        AddTickEffect(id, name, seconds, tickSeconds, amount, from, "");
+
+    /// <summary>As above, with the line the bearer reads at each tick: "{name}" and "{amount}" are filled in ("" for the default: "{name} soothes you. (+N Vitality)" or "{name} hurts you.").</summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording) =>
+        AddTickEffect(id, name, seconds, tickSeconds, amount, from, wording, "");
+
+    /// <summary>As above, with the damage's kind (an element; see ApplyDamage) for a damage tick.</summary>
+    public bool AddTickEffect(string id, string name, int seconds, int tickSeconds, int amount, ObjectRef? from, string wording, string kind)
+    {
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || string.IsNullOrEmpty(id) || id.Length > 40 || (name ?? "").Length > 60 || (wording ?? "").Length > 200) return false;
+        if (amount == 0 || Math.Abs(amount) > MaxTickAmount || tickSeconds < 1 || seconds < tickSeconds || seconds > MaxTickDuration || seconds / tickSeconds > MaxTicks) return false;
+        if (amount < 0 && from != null && from != Self && from.IsAlive && from.Call<bool>("IsPlayerCharacter") && IsPlayerCharacter()) return false; // players do not fight each other
+        if (from != null && !from.IsAlive) from = null;
+        if (amount > 0) foreach (var other in effects.Values.Where(e => e.TickAmount > 0).Select(e => e.Id).ToList()) effects.Remove(other); // one healing slot
+        var effect = new TimedEffect
+        {
+            Id = id, Name = name ?? id, Until = TimeMs() + (seconds / tickSeconds) * tickSeconds * 1000L, TickSeconds = tickSeconds, TickAmount = amount,
+            TicksLeft = seconds / tickSeconds, TickFrom = from, TickWording = wording ?? "", TickKind = amount < 0 ? CleanKind(kind) : "", Generation = ++tickGeneration,
+        };
+        effects[id] = effect;
+        var generation = effect.Generation;
+        CallOut(() => OnTickEffect(id, generation), tickSeconds);
+        return true;
+    }
+
+    /// <summary>Ticks the effect on this id has left (0 if none).</summary>
+    public int QueryTicksLeft(string id) => effects.TryGetValue(id ?? "", out var e) ? e.TicksLeft : 0;
+
+    private void OnTickEffect(string id, int generation)
+    {
+        if (Dead || !Self.IsAlive) return;
+        if (!effects.TryGetValue(id, out var effect) || effect.Generation != generation || effect.TicksLeft <= 0) return;
+        effect.TicksLeft--;
+        var name = Cap(effect.Name);
+        var from = effect.TickFrom != null && effect.TickFrom.IsAlive ? effect.TickFrom : null;
+        if (effect.TicksLeft <= 0) effects.Remove(id);
+        else CallOut(() => OnTickEffect(id, generation), effect.TickSeconds);
+        if (effect.TickAmount > 0)
+        {
+            var healed = Heal(effect.TickAmount);
+            if (healed > 0)
+            {
+                var line = effect.TickWording != "" ? effect.TickWording.Replace("{name}", name).Replace("{amount}", healed.ToString()) : $"{name} soothes you. (+{healed} Vitality)";
+                Tell(line + HealNote(healed) + "\n");
+            }
+            return;
+        }
+        if (Environment() is { } room && room.Call<bool>("QuerySafe")) return; // no damage in a place where nobody may be hurt
+        var applied = ApplyDamage(-effect.TickAmount, from, effect.TickKind);
+        if (applied >= 0)
+        {
+            var line = effect.TickWording != "" ? effect.TickWording.Replace("{name}", name).Replace("{amount}", applied.ToString()) : $"{name} hurts you.";
+            Tell(line + DamageNote(applied, false) + "\n");
+            if (from != null && from != Self && from.Call<string>("DamageNote", applied, true) is { Length: > 0 } dealt) TellObject(from, dealt.TrimStart() + "\n");
+        }
+        FinishDamage(from);
+    }
+
+    private void ClearTickEffects()
+    {
+        foreach (var id in effects.Where(kv => kv.Value.TickSeconds > 0 || kv.Value.Charges > 0).Select(kv => kv.Key).ToList()) effects.Remove(id);
+    }
+
+    // ---- One-shots: a timed effect with charges that an event uses up ----
+
+    private const int MaxCharges = 20, MaxShotSeconds = 3600;
+    private static readonly string[] ShotEvents = { "incoming_blow", "outgoing_blow", "lethal" };
+
+    /// <summary>
+    /// A one-shot: a timed effect with a number of charges that an event uses up, for at most seconds. The events: "incoming_blow" (the next blow that
+    /// would land on the bearer: options "block=1" stops it whole, "miss=1" makes it miss), "outgoing_blow" (the next blow the bearer lands: "bonus=50"
+    /// adds that percent to its damage, "crit=1" makes it a critical hit; either or both) and "lethal" (damage of any kind that would kill the bearer instead
+    /// leaves them at "share=25" percent of their maximum Vitality). The blow events are used by blows only (what a hit roll decides, a creature's too), never by a
+    /// tick or a spell's damage; "lethal" is used by any damage. An outgoing blow is used up by one that lands, not by a miss or a dodge. When the last charge
+    /// is used or the time runs out the effect ends with a line to the bearer. One effect to an id: a new one replaces the old. Only trusted code may place
+    /// one (as for a tick); false if refused or the options are wrong.
+    /// </summary>
+    public bool AddOneShot(string id, string name, int seconds, string eventName, int charges, string options) => AddOneShot(id, name, seconds, eventName, charges, options, "");
+
+    /// <summary>As above, with lines: "when it is used|when its last charge is gone|when its time runs out" ("{name}" is filled in; an empty part keeps the default).</summary>
+    public bool AddOneShot(string id, string name, int seconds, string eventName, int charges, string options, string wording)
+    {
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || string.IsNullOrEmpty(id) || id.Length > 40 || (name ?? "").Length > 60 || (wording ?? "").Length > 300) return false;
+        if (Array.IndexOf(ShotEvents, eventName ?? "") < 0 || charges < 1 || charges > MaxCharges || seconds < 1 || seconds > MaxShotSeconds) return false;
+        var shot = new Dictionary<string, double>();
+        foreach (var part in (options ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=');
+            if (pair.Length != 2 || !ParseNumber(pair[1], out var value)) return false;
+            shot[pair[0].Trim()] = value;
+        }
+        switch (eventName)
+        {
+            case "incoming_blow":
+                if (shot.GetValueOrDefault("block") > 0 == shot.GetValueOrDefault("miss") > 0) return false; // exactly one of the two modes
+                break;
+            case "outgoing_blow":
+                if (shot.GetValueOrDefault("bonus") <= 0 && shot.GetValueOrDefault("crit") <= 0) return false;
+                if (shot.GetValueOrDefault("bonus") > 1000) return false;
+                break;
+            case "lethal":
+                if (shot.GetValueOrDefault("share") < 1 || shot.GetValueOrDefault("share") > 100) return false;
+                break;
+        }
+        var effect = new TimedEffect
+        {
+            Id = id, Name = name ?? id, Until = TimeMs() + seconds * 1000L, Event = eventName!, Charges = charges, Shot = shot, ShotWording = wording ?? "",
+            Generation = ++tickGeneration,
+        };
+        effects[id] = effect;
+        var generation = effect.Generation;
+        CallOut(() => { if (effects.TryGetValue(id, out var e) && e.Generation == generation) LiveEffects(); }, seconds + 0.1);
+        return true;
+    }
+
+    /// <summary>The charges the one-shot on this id has left (0 if none).</summary>
+    public int QueryCharges(string id) => LiveEffects().FirstOrDefault(e => e.Id == (id ?? "") && e.Charges > 0)?.Charges ?? 0;
+
+    private string ShotLine(TimedEffect effect, int part, string fallback, string vitality = "")
+    {
+        var words = effect.ShotWording.Split('|');
+        var line = part < words.Length && words[part] != "" ? words[part] : fallback;
+        return line.Replace("{name}", Cap(effect.Name)).Replace("{vitality}", vitality);
+    }
+
+    /// <summary>A one-shot ends: its last charge is gone (used) or its time ran out. The bearer is told.</summary>
+    private void ShotEnds(TimedEffect effect, bool used)
+    {
+        effects.Remove(effect.Id);
+        effect.Charges = 0;
+        if (!Dead && Self.IsAlive) Tell(ShotLine(effect, used ? 1 : 2, used ? $"{Cap(effect.Name)} is spent." : $"{Cap(effect.Name)} fades.") + "\n");
+    }
+
+    /// <summary>Use a charge of the first live one-shot of this event, telling the bearer what it did; null if there is none. The effect ends if that was its last.</summary>
+    private TimedEffect? UseShot(string eventName, string fallbackLine, string vitality = "")
+    {
+        var effect = LiveEffects().FirstOrDefault(e => e.Event == eventName && e.Charges > 0);
+        if (effect == null) return null;
+        effect.Charges--;
+        if (!Dead && Self.IsAlive) Tell(ShotLine(effect, 0, fallbackLine, vitality) + "\n");
+        if (effect.Charges <= 0) ShotEnds(effect, true);
+        return effect;
+    }
+
+    /// <summary>
+    /// The attacker's own call, from its Attack, once a blow has been rolled to land on this creature: "block" (the blow is stopped whole), "miss" (it is made to
+    /// miss), or "" (nothing). One charge of an incoming_blow one-shot is used. Nothing else can use a charge.
+    /// </summary>
+    public string TakeIncomingShot(ObjectRef attacker)
+    {
+        if (Dead || !Self.IsAlive || attacker == null || PreviousObject() != attacker || !attacker.IsAlive) return "";
+        var room = Environment();
+        var dark = room != null && room.Call<string>("QueryLightState") == "dark";
+        var by = dark ? "something" : attacker.Call<string>("QueryLabel") ?? "it";
+        var effect = LiveEffects().FirstOrDefault(e => e.Event == "incoming_blow" && e.Charges > 0);
+        if (effect == null) return "";
+        var block = effect.Shot.GetValueOrDefault("block") > 0;
+        UseShot("incoming_blow", block ? $"{Cap(effect.Name)} turns {by}'s blow aside." : $"{Cap(effect.Name)} turns {by}'s blow wide: it misses you.");
+        return block ? "block" : "miss";
+    }
 
     public bool QueryHasEffect(string id) => LiveEffects().Any(e => e.Id == id);
 
@@ -1138,7 +1409,7 @@ public abstract class Living : Thing
     protected void ClearHarmfulEffects()
     {
         foreach (var effect in LiveEffects())
-            if (effect.SpeedFactor > 1.0 + 0.0001 || effect.Mods.Values.Any(v => v < 0)) effects.Remove(effect.Id);
+            if (effect.SpeedFactor > 1.0 + 0.0001 || effect.Mods.Values.Any(v => v < 0) || effect.TickAmount < 0) effects.Remove(effect.Id);
         ClearFightBars();
         moveBarUntil = 0;
     }
@@ -1292,6 +1563,7 @@ public abstract class Living : Thing
         queued = null;
         readyAt = TimeMs();
         actionsTaken = 0;
+        ClearTickEffects(); // a burn or a healing does not outlast the death it follows
     }
 
     /// <summary>
@@ -1396,6 +1668,14 @@ public abstract class Living : Thing
             paidEndurance = action.EnduranceCost;
             paidFocus = action.FocusCost;
         }
+        if (action.ConsumeItem != "" && !UseUpCarried(action.ConsumeItem))
+        {
+            RefundResources(paidEndurance, paidFocus);
+            paidEndurance = 0;
+            paidFocus = 0;
+            Tell($"You have nothing to use for {action.Name}.\n");
+            return;
+        }
         var now = TimeMs();
         if (action.WaitSeconds > 0 && action.Skill != null) skillWaits[action.Id] = now + action.WaitSeconds * 1000L;
         var prep = PrepMs(action);
@@ -1410,6 +1690,7 @@ public abstract class Living : Thing
         if (prep > 0)
         {
             phase = "preparing";
+            spoilForgiven = 0;
             Schedule(resolveAt);
             return;
         }
@@ -1451,27 +1732,89 @@ public abstract class Living : Thing
             }
             if (action.Strike != "") TellRoom(room, $"{Cap(QueryLabel())} {action.Strike}\n");
             strikingSkill = action.Skill?.Call<string>("QueryId") ?? "";
+            strikingMax = action.MaxTargets;
             try
             {
-                for (var blow = 0; blow < Math.Max(1, action.Hits); blow++)
+                // Several targets: the named one first, then the others in order (each one's blows are made before the next one's).
+                var struck = new List<ObjectRef> { target! };
+                if (action.MaxTargets > 1) struck.AddRange(JoinExtraTargets(target!, action.MaxTargets));
+                foreach (var each in struck)
                 {
-                    if (blow > 0 && (!target!.IsAlive || target.Call<bool>("IsDead") || Environment(target) != room || Dead || !Self.IsAlive)) break;
-                    Attack(target!, action);
+                    if (each != target && (!each.IsAlive || each.Call<bool>("IsDead") || Environment(each) != room || Dead || !Self.IsAlive)) continue;
+                    if (each != target && ActionReach(action) == "melee")
+                    {
+                        if (QueryRestrainedFrom(each)) continue; // a bar on melee against this one: it is passed over
+                        each.Call("LapseRestraintFrom", Self);
+                    }
+                    for (var blow = 0; blow < Math.Max(1, action.Hits); blow++)
+                    {
+                        if (blow > 0 && (!each.IsAlive || each.Call<bool>("IsDead") || Environment(each) != room || Dead || !Self.IsAlive)) break;
+                        Attack(each, action);
+                    }
+                    if (Dead || !Self.IsAlive) break;
                 }
             }
-            finally { strikingSkill = ""; }
+            finally { strikingSkill = ""; strikingMax = 1; }
         }
         else if (action.Kind == "skill" && action.Skill != null && action.Skill.IsAlive)
         {
             strikingSkill = action.Skill.Call<string>("QueryId") ?? "";
+            strikingMax = action.MaxTargets;
             try { action.Skill.Call("Resolve", Self, present ? target : null); }
-            finally { strikingSkill = ""; }
+            finally { strikingSkill = ""; strikingMax = 1; }
         }
         else Special(action, present ? target : null);
         if (!Dead && Self.IsAlive) PruneEnemies();
     }
 
     private string strikingSkill = "";
+    private int strikingMax = 1;
+
+    // ---- Several targets (a skill's MaxTargets) ----
+
+    /// <summary>
+    /// The other enemies a skill with several targets reaches after the named one, up to max in all: enemies already fighting this creature first, in the
+    /// order they joined, then any other creature in the room that it may fight (CanFight: no Safe room, no protected or peaceful creature, no player for
+    /// a player). A creature acting does not turn on other creatures that are not already its enemies, only on players. Nothing is changed.
+    /// </summary>
+    private List<ObjectRef> ExtraTargets(ObjectRef primary, int max)
+    {
+        var list = new List<ObjectRef>();
+        var room = Environment();
+        if (room == null || max <= 1) return list;
+        bool Fits(ObjectRef e) => e != Self && e != primary && e.IsAlive && !list.Contains(e) && e.Call<bool>("IsCreature") && Environment(e) == room && CanFight(e) == null;
+        foreach (var e in Enemies())
+            if (list.Count < max - 1 && Fits(e)) list.Add(e);
+        if (list.Count < max - 1)
+            foreach (var e in AllInventory(room))
+                if (list.Count < max - 1 && Fits(e) && (IsPlayerCharacter() || e.Call<bool>("IsPlayerCharacter"))) list.Add(e);
+        return list;
+    }
+
+    /// <summary>The extra targets, each made an enemy now if it was not one (it joins the fight: "You attack X."), in order.</summary>
+    private List<ObjectRef> JoinExtraTargets(ObjectRef primary, int max)
+    {
+        var extras = ExtraTargets(primary, max);
+        foreach (var e in extras)
+            if (!enemies.Contains(e)) BeginFight(e, false, false);
+        return extras.Where(e => e.IsAlive && !e.Call<bool>("IsDead")).ToList();
+    }
+
+    /// <summary>
+    /// For a spell or other skill that does its own work in Resolve: the targets of this use, the named one first and then up to MaxTargets - 1 others as
+    /// above (each not yet fighting this creature joins the fight). Only the skill being resolved may ask, from real code in a trusted tree; anyone
+    /// else, or a skill with no MaxTargets, gets the named target alone, or nothing if it is not present. Each target has its own rolls and saving throw: the skill makes them.
+    /// </summary>
+    public List<ObjectRef> TargetsForSkill(ObjectRef? primary)
+    {
+        var result = new List<ObjectRef>();
+        var caller = PreviousObject();
+        if (Dead || primary == null || !primary.IsAlive || primary.Call<bool>("IsDead") || Environment(primary) != Environment()) return result;
+        result.Add(primary);
+        if (strikingSkill == "" || strikingMax <= 1 || caller == null || !caller.IsAlive || caller.Call<string>("QueryId") != strikingSkill || !TrustedEffectCaller()) return result;
+        result.AddRange(JoinExtraTargets(primary, strikingMax));
+        return result;
+    }
 
     /// <summary>
     /// The skill whose blow or spell this creature is landing at this moment ("arcane_bolt"), or "" for a plain attack or anything else.
@@ -1532,6 +1875,7 @@ public abstract class Living : Thing
             Tell($"{Cap(theirs)} dodges your attack.\n");
             TellObject(target, $"You dodge {self_}'s attack.\n");
             TellRoom(room, $"{Cap(theirs)} dodges {self_}'s attack.\n", Self, target);
+            target.Call("NoteBlowAvoided", Self);
             action.Skill?.Call("OnMiss", Self, target);
             return;
         }
@@ -1541,11 +1885,29 @@ public abstract class Living : Thing
         var need = 10 + target.Call<int>("QueryArmor") + target.Call<int>("QueryDefense");
         var lightPenalty = lightLevel >= 1 ? 0 : light.Call<int>("ToHitPenalty", lightLevel, ActionAtRange(action), QueryDarkSight());
         var hit = roll == 20 || (roll != 1 && roll + QueryAttack() + action.ToHitBonus + lightPenalty >= need);
-        if (!hit)
+        var forcedMiss = false;
+        if (hit && target.Call<string>("TakeIncomingShot", Self) is { Length: > 0 } incoming)
+        {
+            if (incoming == "block")
+            {
+                // stopped whole: no damage and no rider
+                Tell($"{Cap(theirs)} turns your blow aside entirely.\n");
+                TellRoom(room, $"{Cap(theirs)} turns {self_}'s blow aside.\n", Self, target);
+                return;
+            }
+            hit = false; // made to miss: it reads as any miss
+            forcedMiss = true;
+        }
+        // A trait may turn a melee swing that failed its hit roll (not one made to miss, and never a dodge) into a glancing blow: a share of the damage,
+        // never a critical hit, no rider.
+        var glancing = 0.0;
+        if (!hit && !forcedMiss && ActionReach(action) == "melee") glancing = Math.Clamp(QueryMod("glancing"), 0, 100);
+        if (!hit && glancing <= 0)
         {
             Tell($"You miss {theirs}.\n");
             TellObject(target, $"{label} misses you.\n");
             TellRoom(room, $"{label} misses {theirs}.\n", Self, target);
+            target.Call("NoteBlowAvoided", Self);
             action.Skill?.Call("OnMiss", Self, target);
             return;
         }
@@ -1553,12 +1915,28 @@ public abstract class Living : Thing
         // 3. Damage: the roll, flat bonuses, the creature's own rule, the action's multipliers.
         var low = QueryDamageMin();
         var high = Math.Max(low, QueryDamageMax());
-        var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage"))));
+        // A skill may add a fixed amount to the weapon's blow (a different one against targets with a tag), and a trait may add one while a named effect is on the user
+        // (the mod "damage_while_EFFECTID"). Both are part of the roll, so Physical Power scales them with the rest.
+        var flat = action.BonusDamage;
+        if (action.BonusTag != "" && (target.Call<List<string>>("QueryTags") ?? new List<string>()).Contains(action.BonusTag)) flat = action.BonusVsAmount;
+        foreach (var live in LiveEffects()) flat += (int)Math.Round(QueryMod("damage_while_" + live.Id));
+        var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage")) + flat));
         damage = Math.Max(1, ModifyDamage(damage, target)) * Math.Max(1, action.DamageMultiplier);
-        if (Math.Abs(action.DamageFactor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * action.DamageFactor, MidpointRounding.AwayFromZero));
+        // Against a target below a share of its Vitality a skill may have another factor (replacing its ordinary one).
+        var factor = action.DamageFactor;
+        if (action.LowShare > 0 && target.Call<int>("QueryVitality") * 100.0 < action.LowShare * target.Call<int>("QueryMaxVitality")) factor = action.LowFactor;
+        if (Math.Abs(factor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * factor, MidpointRounding.AwayFromZero));
+        // A trait may add a damage percentage against creatures with a tag (the mod "damage_vs_TAG").
+        var versus = 0.0;
+        foreach (var tag in target.Call<List<string>>("QueryTags") ?? new List<string>()) versus += QueryMod("damage_vs_" + tag);
+        if (Math.Abs(versus) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * (1 + versus / 100.0), MidpointRounding.AwayFromZero));
+        if (glancing > 0) damage = Math.Max(1, (int)Math.Round(damage * glancing / 100.0, MidpointRounding.AwayFromZero));
+        // A one-shot of the bearer's next blow that lands: more damage, and/or a certain critical hit.
+        var lucky = glancing > 0 ? null : UseShot("outgoing_blow", "{name} lends your blow its force.");
+        if (lucky != null && lucky.Shot.GetValueOrDefault("bonus") > 0) damage = Math.Max(1, (int)Math.Round(damage * (1 + lucky.Shot["bonus"] / 100.0), MidpointRounding.AwayFromZero));
 
         // 4. Critical hit, then the defender's block.
-        var critical = RollPercent(QueryCritFor(action.CritChance));
+        var critical = glancing <= 0 && ((lucky != null && lucky.Shot.GetValueOrDefault("crit") > 0) || RollPercent(QueryCritFor(action.CritChance)));
         if (critical) damage = Math.Max(1, (int)Math.Round(damage * 1.5, MidpointRounding.AwayFromZero));
         var blocked = Random(100) < target.Call<int>("QueryBlock");
         if (blocked) damage = Math.Max(1, damage / 2);
@@ -1573,7 +1951,7 @@ public abstract class Living : Thing
         }
 
         // The damage is applied first, so that the lines can say how much of it really was; the death waits until they are told.
-        var applied = Math.Max(0, target.Call<int>("ApplyDamage", damage, Self));
+        var applied = Math.Max(0, target.Call<int>("ApplyDamage", damage, Self, action.Element != "" ? action.Element : action.Damage != "" ? action.Damage : AttackTag("damage")));
         // The wording follows the damage really dealt (not what a dying target had left to lose beyond it) as a share of the target's
         // MAXIMUM Vitality: under 10% scratch/graze, under 25% hit/shoot, under 40% hit hard/shoot squarely, from 40% smash brutally/clean through.
         var share = applied * 100 / Math.Max(1, target.Call<int>("QueryMaxVitality"));
@@ -1590,13 +1968,25 @@ public abstract class Living : Thing
             targetSays = $"{label} {own[1]}.";
             roomSays = $"{label} {own[2]}.";
         }
+        if (glancing > 0)
+        {
+            youSays = $"You strike a glancing blow on {theirs}.";
+            targetSays = $"{label} strikes a glancing blow on you.";
+            roomSays = $"{label} strikes a glancing blow on {theirs}.";
+        }
         Tell(youSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + mine + "\n");
         TellObject(target, targetSays + (critical ? " A critical hit!" : "") + (blocked ? " You block part of the blow." : "") + theirNote + "\n");
         TellRoom(room, roomSays + (critical ? " A critical hit!" : "") + (blocked ? $" {Cap(theirs)} blocks part of the blow." : "") + "\n", Self, target);
         if (capped) Tell($"The shot is true, but {theirs} twists away at the last moment and takes only part of it.\n");
         target.Call("FinishDamage", Self);
         if (target.IsAlive && !target.Call<bool>("IsDead")) target.Call("SpoilPreparation", Self); // a shot being aimed at this moment is spoiled
-        action.Skill?.Call("OnHit", Self, target, damage);
+        if (glancing <= 0) action.Skill?.Call("OnHit", Self, target, damage);
+        // A trait of the defender: a blow it blocked staggers the attacker.
+        if (blocked && target.IsAlive && !target.Call<bool>("IsDead") && !Dead && target.Call<double>("QueryMod", "block_stagger") is > 0 and var shove)
+        {
+            TellObject(target, $"Your block throws {self_} off balance.\n");
+            Stagger(shove, target);
+        }
     }
 
     // ---- Combat: interrupts ----
@@ -1609,6 +1999,13 @@ public abstract class Living : Thing
     public bool Stagger(double seconds, ObjectRef? by)
     {
         if (Dead || !Self.IsAlive) return false;
+        // Stagger immunity (the mod stagger_immune, from a trait or a timed effect "stagger_immune=1"): nothing takes hold, and whoever tried is told.
+        if (QueryMod("stagger_immune") > 0)
+        {
+            if (by != null && by != Self && by.IsAlive) TellObject(by, $"{Cap(QueryLabel())} stands firm: the stagger does not take hold.\n");
+            Tell("You stand firm.\n");
+            return false;
+        }
         // Physical Resistance: a blow from another creature may fail to stagger.
         if (by != null && by != Self && RollPhysicalResistance())
         {
@@ -1638,6 +2035,8 @@ public abstract class Living : Thing
         return false;
     }
 
+    private int spoilForgiven; // blows forgiven in the preparation now under way (the mod spoil_forgive)
+
     /// <summary>
     /// Being hit spoils a shot being aimed: an action in its Preparation that its skill declares spoilable is cancelled, nothing of its cost
     /// comes back (unlike a stagger) and half its Recovery is still paid. Only the creature that landed the blow, an enemy of this one, may
@@ -1647,6 +2046,13 @@ public abstract class Living : Thing
     {
         if (Dead || !Self.IsAlive || by == Self || PreviousObject() != by || !by.IsAlive || !by.Call<bool>("IsCreature") || !enemies.Contains(by)) return false;
         if (phase != "preparing" || current == null || !current.Spoilable) return false;
+        // The mod spoil_forgive: that many blows per preparation do not spoil it (the first one that lands, with 1).
+        if (QueryMod("spoil_forgive") > spoilForgiven)
+        {
+            spoilForgiven++;
+            Tell($"The blow does not throw off your {current.Name.ToLowerInvariant()}.\n");
+            return false;
+        }
         var name = current.Name;
         var halfRecovery = Math.Max(0, readyAt - resolveAt) / 2;
         if (current.Kind == "search")
@@ -1708,7 +2114,7 @@ public abstract class Living : Thing
     /// May the caller bind this creature? A real creature only by real code in a trusted tree with no restricted code anywhere on the stack; a workshop's
     /// creature also by an object of the same workshop (a wizard may try the effects on its own objects, and never on a real creature or a player).
     /// </summary>
-    private bool TrustedEffectCaller()
+    protected bool TrustedEffectCaller()
     {
         var caller = PreviousObject();
         if (caller == null || !caller.IsAlive) return false;
@@ -1999,11 +2405,17 @@ public abstract class Living : Thing
     {
         var focus = skill.Call<int>("QueryFocusCostFor", Self);
         if (skill.Call<string>("QueryKind") == "spell" && focus > 0) focus = Math.Max(1, (int)Math.Round(focus * (1 + QueryMod("spell_cost_pct") / 100.0), MidpointRounding.AwayFromZero));
+        // The trait mod cost_less_SKILLID takes a fixed amount off one named skill (Endurance and Focus), never below 1 for a cost that was above 0.
+        if (focus > 0) focus = Math.Max(1, focus - (int)Math.Round(QueryMod("cost_less_" + (skill.Call<string>("QueryId") ?? ""))));
         return focus;
     }
 
     /// <summary>The Endurance this creature is really charged for a skill at the rank it holds. No trait reduces it today; the casting and the list ask here so that one that did would show.</summary>
-    public int QueryEnduranceCharge(ObjectRef skill) => skill.Call<int>("QueryEnduranceCostFor", Self);
+    public int QueryEnduranceCharge(ObjectRef skill)
+    {
+        var cost = skill.Call<int>("QueryEnduranceCostFor", Self);
+        return cost > 0 ? Math.Max(1, cost - (int)Math.Round(QueryMod("cost_less_" + (skill.Call<string>("QueryId") ?? "")))) : cost;
+    }
 
     /// <summary>
     /// Use a skill or spell as an action on the clock. The skill file supplies the numbers (Preparation, Recovery, the costs,
@@ -2028,13 +2440,21 @@ public abstract class Living : Thing
             Kind = isAttack ? "attack" : "skill", EnduranceCost = enduranceCost, FocusCost = focusCost,
             ToHitBonus = skill.Call<int>("QueryToHitBonusFor", Self), CritChance = skill.Call<int>("QueryCritChanceFor", Self),
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
-            Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill,
+            Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
+            Element = skill.Call<string>("QueryElement") is { Length: > 0 } el ? el : skill.Call<string>("QueryBonusElement") ?? "", BonusDamage = skill.Call<int>("QueryBonusDamage"), BonusVsAmount = skill.Call<int>("QueryBonusVsAmount"), BonusTag = skill.Call<string>("QueryBonusTag") ?? "", LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
             WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.
         if (opening && skill.Call<double>("QueryOpenerFactorFor", Self) is > 0 and var openerFactor) { action.DamageFactor = openerFactor; action.Opener = true; }
         // From hiding, as the blow that starts the fight (Precision Strike): the skill's own ambush factor replaces its usual one.
         if (ambush && skill.Call<double>("QueryAmbushFactorFor", Self) is > 0 and var ambushFactor) action.DamageFactor = ambushFactor;
+        // A skill that may only be the blow that starts a fight from hiding: refused any other way, and it is an opener (its cap, if it has one, applies).
+        if (skill.Call<bool>("QueryFromHidingOnly"))
+        {
+            if (!ambush) return $"{skill.Call<string>("QueryTitle") ?? "That"} can only be used from hiding, as the blow that starts a fight.";
+            action.Opener = true;
+        }
+        if (action.ConsumeItem != "" && !QueryHasUsable(action.ConsumeItem)) return $"You have nothing to use for {action.Name}.";
         if (!CanPay(action))
             return QueryEndurance() < action.EnduranceCost ? "You are too tired for that." : "You do not have the focus for that.";
         if (skill.Call<bool>("QueryReaction")) return UseReaction(action, target);
@@ -2050,6 +2470,37 @@ public abstract class Living : Thing
         Tell($"You are not ready yet. You will use {action.Name} as soon as you can" + (replaced ? ", instead of what you had planned" : "") + ". ({cmd}stop{/} cancels.)\n");
         Kick();
         return null;
+    }
+
+    // ---- Skill conditions: a blow that missed, an item used up ----
+
+    private long avoidedAt;
+
+    /// <summary>The attacker's own call, from its Attack, when its blow missed this creature or was dodged by it: the time is kept. Nothing else can set it.</summary>
+    public bool NoteBlowAvoided(ObjectRef attacker)
+    {
+        if (Dead || attacker == null || PreviousObject() != attacker || !attacker.IsAlive) return false;
+        avoidedAt = TimeMs();
+        return true;
+    }
+
+    /// <summary>Did an enemy's blow miss this creature, or was it dodged by it, within this many seconds?</summary>
+    public bool QueryAvoidedWithin(int seconds) => avoidedAt > 0 && TimeMs() - avoidedAt <= seconds * 1000L;
+
+    private ObjectRef? CarriedUsable(string id) => string.IsNullOrEmpty(id) ? null : AllInventory(Self).FirstOrDefault(o => o.IsAlive && !IsEquipped(o) && o.Call<bool>("Id", id));
+
+    /// <summary>Does this creature carry (not wear or wield) an item that answers to this id?</summary>
+    public bool QueryHasUsable(string id) => CarriedUsable(id) != null;
+
+    /// <summary>Use up one of the first carried item that answers to this id (one of a stack). False if there is none.</summary>
+    private bool UseUpCarried(string id)
+    {
+        var item = CarriedUsable(id);
+        if (item == null) return false;
+        var one = item.Call<int>("QueryQuantity") > 1 ? item.Call<ObjectRef>("Split", 1) : item;
+        if (one == null) return false;
+        one.Call("Vanish");
+        return true;
     }
 
     // ---- Combat: reactions ----
@@ -2089,6 +2540,11 @@ public abstract class Living : Thing
         if (action.EnduranceCost > 0 || action.FocusCost > 0)
         {
             if (!SpendResources(action.EnduranceCost, action.FocusCost)) return "You cannot pay for that.";
+        }
+        if (action.ConsumeItem != "" && !UseUpCarried(action.ConsumeItem))
+        {
+            RefundResources(action.EnduranceCost, action.FocusCost);
+            return $"You have nothing to use for {action.Name}.";
         }
         var now = TimeMs();
         reactionLockUntil = now + ReactionGap * 1000L;

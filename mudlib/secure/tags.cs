@@ -56,7 +56,7 @@ public class TagRegistry : MudObject
         Family("rank",     Exclusive, Active,   "creature",                "elite boss");
         Family("nature",   Open,      Active,   "creature",                "beast goblin human undead spirit plant construct orc elf");
         Family("senses",   Open,      Active,   "creature",                "alert darksight feel");
-        Family("element",  Open,      Reserved, "weapon armour creature action", "fire frost shock holy shadow");
+        Family("element",  Open,      Active,   "weapon armour creature action", "fire frost shock holy shadow");
         Family("affinity", Open,      Reserved, "creature armour",         "");   // weak-X, resists-X, immune-X for X in element
         Only("weapon", "kind", "dagger sword spear axe mace staff bow");
         Implied("dagger", "melee", "piercing");  Implied("sword", "melee", "slashing");  Implied("axe", "melee", "slashing");

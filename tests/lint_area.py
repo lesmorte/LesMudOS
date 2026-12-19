@@ -1463,6 +1463,144 @@ def lint_blow_words(lib, everything, report):
                 report(p, 25, ERROR, f'BlowWords line "{line[:50]}" does not have three views: "you view|target view|room view"')
 
 
+def assigned_numbers(toks, field):
+    """The numeric literals assigned to `field` in a token stream (Field = 3;): a list of floats. A non-literal right side is left out."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], field) and is_op(at(toks, k + 1), "="):
+            neg = is_op(at(toks, k + 2), "-")
+            tok = at(toks, k + 3 if neg else k + 2)
+            if tok[0] == "num":
+                found.append((-1 if neg else 1) * float(tok[1].rstrip("fFdDmM")))
+    return found
+
+
+def mod_assignments(toks):
+    """Mods["key"] = number; in a token stream: a list of (key, value)."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], "Mods") and is_op(at(toks, k + 1), "[") and is_str(at(toks, k + 2)) and is_op(at(toks, k + 3), "]") and is_op(at(toks, k + 4), "="):
+            neg = is_op(at(toks, k + 5), "-")
+            tok = at(toks, k + 6 if neg else k + 5)
+            if tok[0] == "num":
+                found.append((toks[k + 2][1].raw, (-1 if neg else 1) * float(tok[1].rstrip("fFdDmM"))))
+    return found
+
+
+def effect_numbers(toks, key):
+    """The numbers of Effect("key", n) and of RankRow-free declarations in a token stream."""
+    found = []
+    for k in range(len(toks)):
+        if is_id(toks[k], "Effect") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw == key and is_op(at(toks, k + 3), ","):
+            tok = at(toks, k + 4)
+            if tok[0] == "num":
+                found.append(float(tok[1].rstrip("fFdDmM")))
+    return found
+
+
+def lint_forks(lib, everything, report):
+    """
+    Check 27: a class file's forks (Fork("id", level, "first", "second")). Both sides are skill or trait files in /skills, and are two different ones; the level is a
+    whole number from 1 to 100; a fork's id is unique among all the class files; and a side is given by the fork alone: it is not also in Skills.Add, Traits.Add,
+    SkillAt or TraitAt of any class (it would be had without the choice).
+    """
+    seen = {}
+    given = set()
+    forks = []
+    for p in everything:
+        if not p.startswith("/classes/"):
+            continue
+        toks = lib.source(p).toks
+        for k in range(len(toks)):
+            if is_id(toks[k], "Fork") and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)) and is_op(at(toks, k + 3), ","):
+                forks.append((p, k, toks))
+            if (is_id(toks[k], "Add") or is_id(toks[k], "SkillAt") or is_id(toks[k], "TraitAt")) and is_op(at(toks, k + 1), "(") and is_str(at(toks, k + 2)):
+                given.add(toks[k + 2][1].raw)
+    for p, k, toks in forks:
+        fid = toks[k + 2][1].raw
+        level = at(toks, k + 4)
+        if fid in seen:
+            report(p, 27, ERROR, f'Fork "{fid}" is also declared in {seen[fid]}: fork ids are unique')
+        seen[fid] = p
+        if level[0] != "num" or float(level[1]) != int(float(level[1])) or not 1 <= float(level[1]) <= 100:
+            report(p, 27, ERROR, f'Fork "{fid}": the level must be a whole number from 1 to 100')
+        sides = [toks[j + 0][1].raw for j in (k + 6, k + 8) if is_str(at(toks, j))] if is_op(at(toks, k + 5), ",") and is_op(at(toks, k + 7), ",") else []
+        if len(sides) != 2:
+            report(p, 27, ERROR, f'Fork "{fid}": give the id, the level and the two sides as plain literals')
+            continue
+        if sides[0] == sides[1]:
+            report(p, 27, ERROR, f'Fork "{fid}": the two sides are the same')
+        for side in sides:
+            if f"/skills/{side}" not in everything:
+                report(p, 27, ERROR, f'Fork "{fid}": there is no /skills/{side}')
+            if side in given:
+                report(p, 27, ERROR, f'Fork "{fid}": {side} is also given outright (Skills, Traits, SkillAt or TraitAt) so it would be had without the choice')
+
+
+def lint_skill_data(lib, everything, report):
+    """
+    Check 26: the numbers of a skill's own data are sane. MaxTargets is a whole number from 1 to 20; AfterMissSeconds from 1 to 60; the opener's cap
+    (OpenerCapBase 1 to 200, OpenerCapPerLevel and OpenerCapFloor 0 to 100); a low_share (1 to 99) comes with a low_factor above 0; a skill that uses up an item
+    names it for the refusal (a warning); an Element is one of the active element tags; the trait mods glancing (1 to 100), block_stagger (1 to 30) and damage_vs_TAG (TAG a registered tag of a family a rule reads).
+    """
+    reg = read_registry(lib)
+    for p in everything:
+        if not p.startswith("/skills/"):
+            continue
+        toks = lib.source(p).toks
+        for n in assigned_numbers(toks, "MaxTargets"):
+            if n != int(n) or n < 1 or n > 20:
+                report(p, 26, ERROR, f"MaxTargets {n:g} is not a whole number from 1 to 20")
+        for n in assigned_numbers(toks, "AfterMissSeconds"):
+            if n != int(n) or n < 1 or n > 60:
+                report(p, 26, ERROR, f"AfterMissSeconds {n:g} is not a whole number from 1 to 60")
+        for field, low, high in (("OpenerCapBase", 1, 200), ("OpenerCapPerLevel", 0, 100), ("OpenerCapFloor", 0, 100)):
+            for n in assigned_numbers(toks, field):
+                if n != int(n) or n < low or n > high:
+                    report(p, 26, ERROR, f"{field} {n:g} is not a whole number from {low} to {high}")
+        shares = effect_numbers(toks, "low_share")
+        for n in shares:
+            if n < 1 or n > 99:
+                report(p, 26, ERROR, f'Effect("low_share", {n:g}): a percent from 1 to 99')
+        if shares and not any(f > 0 for f in effect_numbers(toks, "low_factor")):
+            report(p, 26, ERROR, 'Effect("low_share") with no Effect("low_factor", n) above 0')
+        if any(is_id(toks[k], "ConsumesItem") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))) \
+                and not any(is_id(toks[k], "NeedsItemText") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and toks[k + 2][1].raw != "" for k in range(len(toks))):
+            report(p, 26, WARN, "ConsumesItem has no NeedsItemText: the refusal cannot name the item")
+        for k in range(len(toks)):
+            for field in ("Element", "BonusElement"):
+                if is_id(toks[k], field) and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None:
+                    word = toks[k + 2][1].raw
+                    if word != "" and (word not in reg[0].get("element", (0, 0, 0, []))[3] or not reg[0]["element"][1]):
+                        report(p, 26, ERROR, f'{field} "{word}" is not an element a rule reads (the active element tags of /secure/tags: {" ".join(reg[0].get("element", (0, 0, 0, []))[3])})')
+            if is_id(toks[k], "BonusTag") and is_op(at(toks, k + 1), "=") and is_str(at(toks, k + 2)) and reg is not None and toks[k + 2][1].raw != "":
+                word = toks[k + 2][1].raw
+                f = family_of(reg, word)
+                if f is None:
+                    report(p, 26, ERROR, f'BonusTag "{word}" is not registered in /secure/tags')
+                elif not reg[0][f][1]:
+                    report(p, 26, ERROR, f'BonusTag "{word}" is reserved: no rule reads it yet')
+        for field in ("BonusDamage", "BonusVsAmount"):
+            for n in assigned_numbers(toks, field):
+                if n != int(n) or not 1 <= n <= 500:
+                    report(p, 26, ERROR, f"{field} {n:g} is not a whole number from 1 to 500")
+        for key, value in mod_assignments(toks):
+            if key == "glancing" and not (1 <= value <= 100):
+                report(p, 26, ERROR, f'Mods["glancing"] = {value:g}: a percent from 1 to 100')
+            if key == "block_stagger" and not (1 <= value <= 30):
+                report(p, 26, ERROR, f'Mods["block_stagger"] = {value:g}: seconds from 1 to 30')
+            if key in ("shop_pay_pct", "shop_sell_pct") and not (-50 <= value <= 100):
+                report(p, 26, ERROR, f'Mods["{key}"] = {value:g}: a percent from -50 to 100')
+            prefix = next((x for x in ("damage_vs_", "corpse_quality_") if key.startswith(x)), None)
+            if prefix and reg is not None:
+                tag = key[len(prefix):].replace("_", "-")
+                f = family_of(reg, tag)
+                if f is None:
+                    report(p, 26, ERROR, f'Mods["{key}"]: tag "{tag}" is not registered in /secure/tags')
+                elif not reg[0][f][1]:
+                    report(p, 26, ERROR, f'Mods["{key}"]: tag "{tag}" is reserved: no rule reads it yet')
+
+
 def run(root, flt, extra=()):
     """Lint the mudlib at root. extra: more checks, each called as check(lib, everything, report) after the engine's own (a game's lint adds
     its own this way)."""
@@ -1652,6 +1790,8 @@ def run(root, flt, extra=()):
     lint_lore(lib, everything, report)
     lint_reactions(lib, everything, report)
     lint_blow_words(lib, everything, report)
+    lint_skill_data(lib, everything, report)
+    lint_forks(lib, everything, report)
     # A game's own checks (check 20, the hidden classes, is Hollowmere's: its tests/lint_game.py).
     for more in extra:
         more(lib, everything, report)

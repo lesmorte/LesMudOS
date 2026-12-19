@@ -1334,6 +1334,125 @@ Three more things a skill's data can say (docs/CLASS_SYSTEM.md section 14):
 
 The sentence is built as the ladder's is, so a critical hit, a block and the verbose damage note attach to it as ever. A skill that sets nothing, or sets a number of lines other than one or four, keeps the weapon's words. The lint (check 25) reports a count other than one or four and a line without three views. `tests/reaction_test.py` has a skill with one line and a skill with four.
 
+**Several targets.** `MaxTargets = 3;` in the skill's `Create()` makes an attack skill, a reaction or a spell reach up to that many enemies: the named target first, then other enemies in the room, those already fighting the user before those that are not, in the order they came. Each target has its own dodge, hit, critical and block rolls and its own saving throw (an `OnHit` or `OnMiss` rider runs once for each), `DamageFactor` applies to each, and a creature that was not in the fight joins it ("You attack X."). The engine never picks a target the user may not fight (`CanFight`: a Safe room, a peaceful or protected creature, another player for a player); a creature using the skill turns only on its enemies and on players. A creature in the room that melee is barred against is passed over. A skill that does its own work in `Resolve` (a spell) asks for the list:
+
+```
+        foreach (var each in user.Call<List<ObjectRef>>("TargetsForSkill", target) ?? new List<ObjectRef>())
+            ...   // its own dodge roll, damage and saving throw for each
+```
+
+Only the skill being resolved, from real code in a trusted tree, gets more than the one it named (a wizard's object is handed just that one and nobody joins a fight). The lint (check 26) wants a whole number from 1 to 20. `tests/targets_test.py` has a three-target skill, reaction and spell.
+
+**Effects that tick** (damage or healing over time). `bearer.Call<bool>("AddTickEffect", id, name, seconds, tickSeconds, amount, from)`, from a skill, an item or a daemon of the game's own trees (never a wizard's object, and the call is refused for anyone else): every `tickSeconds` the bearer loses (`amount` below 0) or regains (above 0) that much Vitality, `seconds / tickSeconds` times, the first after one tick. It returns false for an amount of 0, no interval, an effect longer than an hour or of more than 200 ticks. An optional seventh argument is the line the bearer reads at each tick (`"{name} gnaws at you for {amount}."`).
+
+```
+// Path: /skills/ember.cs (shortened)
+    public override void Resolve(ObjectRef user, ObjectRef? target)
+    {
+        // 3 damage every 2 seconds for 12 seconds; `user` is credited with the kill
+        target!.Call<bool>("AddTickEffect", "ember", "Ember", 12, 2, -3, user);
+        // healing: user.Call<bool>("AddTickEffect", "mend", "Mending", 9, 3, user.Call<int>("ScaleHealing", 4), user);
+    }
+```
+
+- Damage goes through the normal damage path with armour not applied (an absorbing effect such as a ward still takes its share); `from`, the one who placed it, is the killer and shares the experience as for any damage (a player earns it while in the room, alive and awake, as ever). A damage tick is skipped while the bearer stands in a Safe room, and a player's damage over time never lands on another player (the call is refused).
+- One effect to an id: a new one replaces the old and restarts the clock. Different ids run side by side. **Healing over time of every kind shares one slot:** a new healing effect replaces whatever healing the bearer has, whatever its id (crafted food, `HealPerTick`, now goes through this call with the id `craft.heal`, and its lines are as they were).
+- It is shown in `score` and `stat` like any timed effect, ends at the bearer's death, is not saved, and a creature that recovers after a fight loses its damage effects with its other harmful ones. `RemoveEffect(id)` ends one early.
+- The healing, the damage and the lines are the skill's: scale the amount first (`ScaleHealing`, `ScaleSpellDamage`) as a spell does for a direct effect.
+
+**One-shots** (a charge that an event uses up). `bearer.Call<bool>("AddOneShot", id, name, seconds, event, charges, options)` (and a seventh argument, the lines `"when used|when its last charge is gone|when its time runs out"`, `{name}` filled in, an empty part keeping the default), from trusted code as for a tick. Three events:
+
+| Event | Options | The effect |
+|---|---|---|
+| `incoming_blow` | `block=1` or `miss=1` (exactly one) | the next blow that would land on the bearer is stopped whole (no damage, no rider, "turns the blow aside") or is made to miss (it reads as any miss) |
+| `outgoing_blow` | `bonus=50`, `crit=1` (either or both) | the next blow the bearer lands deals that percent more and/or is a critical hit; a miss or a dodge does not use it up |
+| `lethal` | `share=25` | damage that would kill the bearer leaves them at that percent of their maximum Vitality (at least 1) |
+
+```
+        user.Call<bool>("AddOneShot", "ward", "Ward", 6, "incoming_blow", 1, "block=1");         // blocked whole, once, for 6 seconds
+        user.Call<bool>("AddOneShot", "edge", "Edge", 30, "outgoing_blow", 1, "bonus=50");       // the next blow 50% more
+        user.Call<bool>("AddOneShot", "save", "Save", 60, "lethal", 1, "share=25");              // once, for a minute
+```
+
+A blow is what a hit roll decides (a weapon blow, an attack skill, a creature's attack): a tick, a burn and a spell's direct damage are not blows and never use up `incoming_blow` or `outgoing_blow`; `lethal` is used by any damage. Each use takes one charge, with a line to the bearer; when the last charge is gone, or the time runs out, the effect ends with a line (`Ward is spent.` / `Ward fades.`). One effect to an id (a new one replaces the old); not saved; ended by the bearer's death. `QueryCharges(id)` says what is left. `tests/oneshot_test.py` has one of each.
+
+**Conditions a skill can ask for** (all data, none set by default; lint check 26 reads the numbers).
+
+| Property | Meaning |
+|---|---|
+| `AfterMissSeconds = 4` | usable only within that many seconds after an enemy's blow missed the user or was dodged by them (a blow blocked whole does not count) |
+| `ConsumesItem = "id"`, `NeedsItemText = "a cloth strip"` | needs a carried item with that id and uses up one of it (one of a stack) when the skill is used; refused with "X needs a cloth strip." without it |
+| `FromHidingOnly = true` | usable only as the blow that opens a fight from hiding; refused in plain sight and once a fight is on. It is an opener, so the opener cap applies |
+| `OpenerCapBase`, `OpenerCapPerLevel`, `OpenerCapFloor` | the existing cap on an opener against a stronger target, now data: the highest share (percent) of the target's Vitality the blow may take is `max(Floor, Base + PerLevel x (user level - target level))`; a Base of 0 means no cap |
+| `Effect("low_share", 25)`, `Effect("low_factor", 2.0)` | against a target below that percent of its maximum Vitality the damage factor is `low_factor` in place of `DamageFactor` (`RankValue` ranks work as for any effect) |
+
+```
+        FromHidingOnly = true; OpenerCapBase = 60; OpenerCapPerLevel = 5; OpenerCapFloor = 20;
+        Effect("low_share", 25); Effect("low_factor", 2.5);
+```
+
+An opener from hiding was already detected for a skill used while hidden; `FromHidingOnly` exposes that detection rather than adding another. The conditions are checked for a player's use; a creature's use of a skill checks only the item and the hiding rule.
+
+**Trait hooks.** A `/std/trait` sets these in `Mods` (read through `QueryMod`, so any source that adds mods works):
+
+| Mod | Effect |
+|---|---|
+| `glancing = 40` | a melee hit roll that fails (not a dodge, not a forced miss) lands as a glancing blow doing that percent of the damage: never a critical hit, no rider, no outgoing one-shot used; the block roll still applies |
+| `block` | raises the block chance (existing; needs a shield or a natural block) |
+| `block_stagger = 3` | an attacker whose blow was blocked by the bearer is staggered that many seconds |
+| `damage_vs_TAG = 25` | percent more damage against creatures carrying the registered, active tag `TAG` (sums over its tags) |
+
+**Forks.** A class file may offer a choice of two. `Fork("duel", 4, "first_skill", "second_skill")` in the class's `Create()`: at level 4 the character may take ONE of the two (either side may be a skill, a spell or a trait, and the two need not be of one kind). `TraitAt("trait_id", 8)` is the trait's own `SkillAt`: a trait that waits for a level.
+
+- A fork's id is its own and unique among all class files. The sides are given by the fork alone: do not also list them in `Skills`, `Traits`, `SkillAt` or `TraitAt` (lint check 27 says so, and also checks that both sides exist in `/skills`, are two different ones, and that the level is a whole number from 1 to 100).
+- Until the character chooses, neither side is had (no command, no trait modifiers, no rank to buy). The choice is saved on the character, and a side the class stops offering is read as no choice.
+- The choice is offered through `/secure/picker` as a list of the two with a confirmation: a number, then the same number again. The line under the choice, "It costs..." for a trainer's ranks, is the world's for a fork: `ForkCostText` in the world config (`{name}` is the option's name; the default is a plain reminder that only one of the two can be had).
+- A fork that is open is a waiting choice, so `choices` opens (or reopens) it; it is registered again at every login. It is announced once, at the level-up that opens it, in one line ("You have a choice to make: type `choices`"), and `score` and `skills` show it as waiting until it is taken.
+- `skills` also lists a "Still to come" block: the nearest level above the character's at which a class gives anything (a skill, a trait or a fork, the last as "a choice between A and B").
+- A trainer of ranks (`TeachCalling`) also offers the ranks of the sides of its calling's forks, but shows a side only to a character who took it.
+- **Changing a fork** is trusted code's alone (a trainer or a quest, in `/domains`, `/std`, `/classes` and the like; never a wizard's own object or a player): `int bought = player.Call<int>("ChangeFork", "duel", "second_skill")`. The side given up is removed, any effect of it that is running is ended (`EndEffectsOf`: the effects whose id is the skill's id, or begins with the skill's id and a dot, such as `first_skill.ward`; name the effects of a skill that way), its bought ranks are dropped and their number (the ranks above I) is returned so that the game can refund them, and the other side is given. It returns -1 and changes nothing when the fork does not exist or nothing was chosen at it, when the new side is not the other one, or when the caller is not trusted.
+
+```
+        // /classes/scout.cs
+        Fork("duel", 4, "pin_down", "slip_away");
+        TraitAt("steady_hand", 8);
+        // a world's trainer, refunding the ranks it sold
+        var ranks = who.Call<int>("ChangeFork", "duel", "slip_away");
+        if (ranks > 0) who.Call("AddGold", ranks * 40);
+```
+
+**Elements.** The `element` tag family (`fire`, `frost`, `shock`, `holy`, `shadow`) is active: a skill or spell may name one as the kind of its damage, and a creature, weapon or armour may carry one as a tag (the lint accepts it; the `affinity` words, weak-X, resists-X and immune-X, are still reserved).
+
+- An attack skill sets `Element = "fire";`: its blows carry it. A spell or any trusted code names it in the damage call: `target.Call("TakeDamage", 15, user, QueryElement())` or `ApplyDamage(amount, user, kind)`, and for a burn the eighth argument of `AddTickEffect` (`..., user, "", "shock")`. A word that is not an element or a physical type (`blunt`, `slashing`, `piercing`) is read as no kind.
+- It changes nothing about the damage. No creature has a weakness or a resistance, and a creature tagged with an element takes the same damage as one with none. The one thing it does is to be seen: a creature's own code overrides `protected override void OnDamaged(int applied, string kind, ObjectRef? from)` (called after the Vitality were lost, with "" for no kind), and anyone may ask `QueryLastDamageKind()`. A blow with no element carries its weapon's physical type, or "" for an unarmed one.
+- The lint reads `Element = "..."` of a skill and refuses a word that is not an active element tag.
+
+**Stagger, spoiling and interrupts** (three small hooks; nothing changes unless used).
+- `stagger_immune`: a mod, from a trait or from a timed effect (`who.Call("AddEffect", "steady", "Steady", 20, "stagger_immune=1", 1.0, 0)`). While it is above 0 a stagger (`Stagger`, a blocked blow's stagger, a shield blow) does not take hold: the bearer reads "You stand firm." and whoever tried is told. An interrupt (`InterruptPreparation`) is a different thing and is not stopped by it.
+- `spoil_forgive`: a trait mod, a count: that many blows per preparation do not spoil a spoilable action (with 1, the first blow that lands is forgiven and the second spoils it). Default 0.
+- An interrupt that bars the action already existed: `target.Call<bool>("InterruptPreparation", user, pushSeconds, barSeconds)` stops the action in its Preparation and bars that action's id for `barSeconds` (the two-argument form leaves the bar out; `BarAction` bars any id or kind).
+
+**Flat bonus damage and forgetting.**
+- On an attack skill: `BonusDamage = 4; BonusElement = "holy"; BonusTag = "undead"; BonusVsAmount = 6;`. The amount is added to the weapon's blow (so Physical Power scales it with the rest); against a target carrying `BonusTag` the amount is `BonusVsAmount` instead. `BonusElement` is the damage's kind when the skill has no `Element` of its own. Lint check 26 reads all four.
+- A trait mod `damage_while_EFFECTID = 3` adds that much to every blow while an effect of that id is on the user (`AddEffect("surge", ...)`; any effect id, a tick or a one-shot too).
+- `List<ObjectRef> gone = player.Call<List<ObjectRef>>("SlipAway")`, trusted code only: each enemy in the room rolls the sneak notice roll (`/secure/sneak`: the same chance, light and Sneak rank as a creature noticing a sneaker; a creature tagged `boss` always notices); one that does not forgets the character: both leave each other's fight lists, it is back among the creatures that have not noticed them (it may roll again every ten seconds), and the character reads "X loses sight of you." The return is the creatures that forgot. When none is left the character is sneaking and the fight is over for them. (A test fixes the dice with `/secure/sneak` `SetTestRolls("notice:99.9")`.)
+
+**A room's rest speed.** `room.Call<bool>("SetRestBoost", 1.5, 120)` (trusted game code: a skill, an object of `/domains`): for 120 seconds everyone who rests in that room rests 1.5 times faster again (factor above 1 and up to 5; 1 to 3600 seconds). One at a time per room: a weaker factor than the one running is refused (false), an equal one only extends it, a stronger one replaces it. The rest line ("You sit down to rest. The place is restful.") and `score` ("... times as fast (the place is restful: ...") show it. `QueryRestBoost()` and `QueryRestBoostLeft()` read it. Not saved.
+
+**Trait mods that were gaps** (each `Mods["key"] = n;` of a trait, or an effect's mods; all default to nothing).
+
+| Mod | Effect | Where it is read |
+|---|---|---|
+| `weapon_reaction_reduction` (existing) | takes that much off a weapon's reaction modifier, never below 0 | `QueryItemReaction` |
+| `shop_pay_pct` | percent change to what the character pays a shopkeeper (-10 is a tenth cheaper), shown in `browse`, `value NAME`, the picker's cost text and charged by `buy` | `/std/shopkeeper` |
+| `shop_sell_pct` | percent change to what a shopkeeper pays the character (20 is a fifth more), in `sell` and `value` | `/std/shopkeeper` |
+| `sneak_cost` | Endurance a room costs a sneaker, added to the Sneak skill's number (-1 is one less, never below 0); in `sneak`, `score` and the move | `/std/adventurer` |
+| `corpse_quality_TAG` | quality steps added (or taken off) when skinning or butchering a corpse of a creature carrying the tag (clamped to 2 steps, never above the table's top) | `/secure/crafting` |
+| `healing_others_pct` | percent more for healing given to someone else: `ScaleHealingFor(amount, target)` (`ScaleHealing` is unchanged) | `/std/living`; a spell calls it |
+| `duration_pct_SKILLID` | percent longer for the effects of that skill: a skill writes `Lasting(user, 20)` for each duration it places | `/std/skill`, `QueryScaledDuration` |
+| `cost_less_SKILLID` | a fixed amount off that skill's Endurance and Focus cost (never below 1 for a cost above 0), in use, the check and the list | `/std/living` |
+| `damage_while_EFFECTID` | see above (damage while an effect is on) | `/std/living` |
+
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 
 ```

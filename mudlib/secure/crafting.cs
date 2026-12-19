@@ -63,7 +63,6 @@ public class CraftingDaemon : Thing
         public List<string> Offered = new(); // combine: the material ids offered
     }
 
-    private sealed class HealOverTime { public ObjectRef Who = null!; public int PerTick, Left, Seconds, Generation; public string Name = ""; }
 
     private Dictionary<string, List<double>> numbers = new();
     private Dictionary<string, Prof> profs = new();
@@ -85,13 +84,11 @@ public class CraftingDaemon : Thing
     private readonly Dictionary<string, ObjectRef> files = new();
     private readonly List<string> logQueue = new();
     private readonly Dictionary<string, Job> jobs = new();
-    private readonly Dictionary<string, HealOverTime> heals = new();
     private bool loaded;
     private long lastCheck;
     private long loadMs;
     private int loads;
     private string rollMode = "random";
-    private int healGeneration;
 
     // ------------------------------------------------------------------
     // Boot, the background check and the driver log
@@ -1244,14 +1241,19 @@ public class CraftingDaemon : Thing
         // The one chance is used whether it works or not: a botched cut ruins the hide (or the meat), spilt blood cannot be gathered again.
         if (corpse.Call<bool>("TakeYield", job.Verb) != true) { TellObject(who, $"{Cap(label)} has nothing more to give.\n"); return; }
         var name = who.Call<string>("QueryName");
+        // The trait mod corpse_quality_TAG: one quality step better (or worse) skinning and butchering a creature that carried the tag.
+        var tierBonus = 0;
+        if (job.Verb is "skin" or "butcher")
+            foreach (var tag in corpse.Call<List<string>>("QueryCreatureTags") ?? new List<string>()) tierBonus += (int)Math.Round(who.Call<double>("QueryMod", "corpse_quality_" + tag));
+        tierBonus = Math.Clamp(tierBonus, -2, 2);
         switch (job.Verb)
         {
             case "skin":
-                Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {(beast.Part == "pelt" ? "pelt" : "hide")} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.");
+                Gathered(who, g.Proficiency, tool, work, mat, 1, $"Your knife slips and the {(beast.Part == "pelt" ? "pelt" : "hide")} of {label} is ruined.", $"You skin {label}", $"{name} skins {label}.", tierBonus: tierBonus);
                 break;
             case "butcher":
                 var own = corpse.Call<int>("QueryMeatPieces");
-                Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, own > 0 ? own : beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.");
+                Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, own > 0 ? own : beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.", tierBonus: tierBonus);
                 break;
             default:
                 Gathered(who, g.Proficiency, tool, work, mat, 1, $"The blood of {label} spills before you can catch it.", $"You bleed {label}", $"{name} draws blood from {label}.");
@@ -1323,7 +1325,7 @@ public class CraftingDaemon : Thing
     }
 
     /// <summary>The shared end of every gathering: the success roll (unless already made), the quality, a bonus unit, the item, growth, saving.</summary>
-    private void Gathered(ObjectRef who, string profId, ObjectRef tool, double work, Mat mat, int units, string failText, string doneText, string roomText, bool succeeded = false)
+    private void Gathered(ObjectRef who, string profId, ObjectRef tool, double work, Mat mat, int units, string failText, string doneText, string roomText, bool succeeded = false, int tierBonus = 0)
     {
         var prof = Tenths(who, profId) / 10.0;
         var toolQ = tool.Call<int>("QueryQuality");
@@ -1335,7 +1337,7 @@ public class CraftingDaemon : Thing
         }
         var v = (int)Num1("harvest.variation", 15);
         var (a, b) = RollPair(v);
-        var quality = HarvestTier(HarvestScore(prof, toolQ, work, a + b - v, Efficiency(who)) + LightHarvest(who));
+        var quality = Math.Min((int)Num1("harvest.max_quality", 4), HarvestTier(HarvestScore(prof, toolQ, work, a + b - v, Efficiency(who)) + LightHarvest(who)) + tierBonus);
         var bonus = RollPercent(BonusChance(prof, toolQ), false) ? 1 : 0;
         var made = CreateIn(mat.Record, units + bonus, quality, who);
         if (made == null) { TellObject(who, "Something went wrong; nothing was gathered.\n"); return; }
@@ -1732,31 +1734,15 @@ public class CraftingDaemon : Thing
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// Start healing over time on a creature: perTick Vitality every seconds, ticks times. A character has one at a time; a new
-    /// one replaces the old. The caller must be code from a trusted tree (a crafted consumable). Returns true if started.
+    /// Start healing over time on a creature: perTick Vitality every seconds, ticks times. It is the creature's own ticking effect (Living.AddTickEffect),
+    /// which keeps one healing slot for food and for skills alike: a new healing replaces the old. The caller must be code from a trusted tree (a crafted
+    /// consumable). Returns true if started.
     /// </summary>
     public bool StartHeal(ObjectRef who, int perTick, int ticks, int seconds, string name)
     {
         if (Self.IsClone || !Trusted(PreviousObject()) || who == null || !who.IsAlive || !who.Call<bool>("IsCreature")) return false;
         if (perTick < 1 || ticks < 1 || seconds < 1 || ticks > 100 || perTick > 10000) return false;
-        var h = new HealOverTime { Who = who, PerTick = perTick, Left = ticks, Seconds = seconds, Generation = ++healGeneration, Name = name };
-        heals[who.Name] = h;
-        who.Call("AddEffect", "craft.heal", name, ticks * seconds, "heal_tick=" + perTick, 1.0, 0);
-        var key = who.Name;
-        var generation = h.Generation;
-        CallOut(() => HealTick(key, generation), seconds);
-        return true;
-    }
-
-    private void HealTick(string key, int generation)
-    {
-        if (!heals.TryGetValue(key, out var h) || h.Generation != generation) return;
-        if (!h.Who.IsAlive || h.Who.Call<bool>("IsDead")) { heals.Remove(key); return; }
-        var healed = h.Who.Call<int>("Heal", h.PerTick);
-        if (healed > 0) TellObject(h.Who, $"{h.Name} soothes you. (+{healed} Vitality)" + (h.Who.Call<string>("HealNote", healed) ?? "") + "\n");
-        h.Left--;
-        if (h.Left <= 0) { heals.Remove(key); return; }
-        CallOut(() => HealTick(key, generation), h.Seconds);
+        return who.Call<bool>("AddTickEffect", "craft.heal", name, ticks * seconds, seconds, perTick, null);
     }
 
     public override string Stat() => base.Stat() + "  " + QueryStatus() + "\n";

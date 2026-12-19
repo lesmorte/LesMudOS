@@ -58,7 +58,18 @@ public class Shopkeeper : Npc
     }
 
     /// <summary>The price of one item of a stock entry: the listed price, times the quality multiplier for quality other than Common.</summary>
-    private static int UnitPrice(Stock entry) => entry.Quality == 1 ? entry.Price : Math.Max(1, (int)Math.Round(entry.Price * Item.QualityMultipliers[entry.Quality], MidpointRounding.AwayFromZero));
+    private static int ListPrice(Stock entry) => entry.Quality == 1 ? entry.Price : Math.Max(1, (int)Math.Round(entry.Price * Item.QualityMultipliers[entry.Quality], MidpointRounding.AwayFromZero));
+
+    /// <summary>A customer's trait mod as a percentage, kept to -50 to 100: shop_pay_pct changes what they pay, shop_sell_pct what the shop pays them.</summary>
+    private static double TradeMod(ObjectRef? who, string key) => who == null || !who.IsAlive ? 0 : Math.Clamp(who.Call<double>("QueryMod", key), -50, 100);
+
+    /// <summary>What this customer pays for one of an entry: its price, changed by their shop_pay_pct (-10 is a tenth cheaper), at least 1.</summary>
+    private static int UnitPrice(Stock entry, ObjectRef? buyer)
+    {
+        var price = ListPrice(entry);
+        var pct = TradeMod(buyer, "shop_pay_pct");
+        return pct == 0 ? price : Math.Max(1, (int)Math.Round(price * (1 + pct / 100), MidpointRounding.AwayFromZero));
+    }
     public override void OnReset()
     {
         foreach (var entry in stock)
@@ -142,11 +153,11 @@ public class Shopkeeper : Npc
             var item = Cap(sample.Call<string>("Short") ?? "something");
             // The short phrase of its tags ("slashing sword") and the calling note ("Mages and Priests only": nobody should buy what they cannot wear).
             var tag = string.Join("; ", new[] { sample.Call<string>("QueryTagSummary") ?? "", sample.Call<string>("QueryCallingTag") ?? "" }.Where(x => x != ""));
-            var line = $"{UnitPrice(entry),5} gold{(tag == "" ? "" : "  (" + tag + ")")}";
+            var line = $"{UnitPrice(entry, player),5} gold{(tag == "" ? "" : "  (" + tag + ")")}";
             text.Append($"  {item}{new string(' ', Math.Max(0, 32 - Markup(item, false).Length))}{line}\n");
             // A piece the customer's calling bars is said so in what the purchase costs: confirming it is the second asking that buy would want.
             var barred = player?.Call<string>("QueryCallingRefusal", sample);
-            var cost = $"It costs {UnitPrice(entry)} gold" + (string.IsNullOrEmpty(barred) ? "" : ". " + barred + " No gold is taken until you confirm");
+            var cost = $"It costs {UnitPrice(entry, player)} gold" + (string.IsNullOrEmpty(barred) ? "" : ". " + barred + " No gold is taken until you confirm");
             options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", i.ToString(), item, line, sample.Call<string>("Long") ?? "", true, cost)!);
         }
         // Through the picker: a number buys that thing, as "buy NAME" does. A customer it cannot be offered to (or a stock too long for it) gets the plain list.
@@ -191,7 +202,7 @@ public class Shopkeeper : Npc
         var sample = entry.Sample!;
         if (count > 1 && !sample.Call<bool>("QueryStackable")) { Write("You can buy that only one at a time.\n"); return false; }
         if (count > MaxPurchase) { Write($"{Name} cannot sell more than {MaxPurchase} at once.\n"); return false; }
-        var total = (long)UnitPrice(entry) * count;
+        var total = (long)UnitPrice(entry, buyer) * count;
         // A piece the buyer's calling bars: say so before taking any gold, and sell it only when asked a second time.
         var barred = buyer.Call<string>("QueryCallingRefusal", sample);
         if (barred != null && !confirmed)
@@ -232,7 +243,13 @@ public class Shopkeeper : Npc
 
     /// <summary>What a shopkeeper pays for n of a stack: half the value of the whole lot, rounded down. So eleven skins worth 1
     /// gold each fetch 5 gold, though one alone fetches nothing. Never more than buying them costs, so there is no loop in it.</summary>
-    private static long StackOffer(ObjectRef item, int n) => item.Call<bool>("QueryQuestItem") ? 0 : (long)item.Call<int>("QueryValue") * Math.Max(0, n) / 2;
+    private static long StackOffer(ObjectRef item, int n, ObjectRef? seller)
+    {
+        if (item.Call<bool>("QueryQuestItem")) return 0;
+        var half = (long)item.Call<int>("QueryValue") * Math.Max(0, n) / 2;
+        var pct = TradeMod(seller, "shop_sell_pct"); // a trait that makes the shop pay more (or less) for what the customer sells
+        return pct == 0 ? half : (long)Math.Floor(item.Call<int>("QueryValue") * Math.Max(0, n) / 2.0 * (1 + pct / 100));
+    }
 
     private bool CmdSell(string args)
     {
@@ -260,7 +277,7 @@ public class Shopkeeper : Npc
             left -= n;
             var key = SameKey(item);
             var single = Single(item);
-            var price = StackOffer(item, n);
+            var price = StackOffer(item, n, seller);
             if (price < 1) { Write($"{Name} will not pay for {ListName(single, n)}: bring more and they are worth something by the lot.\n"); continue; }
             var part = n >= QuantityOf(item) ? item : item.Call<ObjectRef>("Split", n);
             if (part == null) continue;
@@ -286,17 +303,17 @@ public class Shopkeeper : Npc
         {
             var n = QuantityOf(item);
             var unit = item.Call<bool>("QueryQuestItem") ? 0 : item.Call<int>("QueryValue");
-            var total = StackOffer(item, n);
+            var total = StackOffer(item, n, asker);
             Write(unit < 1 ? $"{Name} would not buy {Single(item)} at any number: it is worth nothing here.\n"
                 : total < 1 ? $"{Name} would pay nothing for {Single(item)} alone, but 1 gold for every two.\n"
                 : n == 1 ? $"{Name} would pay {total} gold for {item.Call<string>("Short")}.\n"
-                : unit % 2 == 0 ? $"{Name} would pay {unit / 2} gold each for {item.Call<string>("Short")}, {total} gold in all.\n"
+                : unit % 2 == 0 && TradeMod(asker, "shop_sell_pct") == 0 ? $"{Name} would pay {unit / 2} gold each for {item.Call<string>("Short")}, {total} gold in all.\n"
                 : $"{Name} would pay {total} gold for {item.Call<string>("Short")} as a lot.\n");
             return true;
         }
         var entry = args == "" ? null : Find(args);
         if (entry == null) { NotifyFail("Value what?"); return false; }
-        Write($"{Cap(entry.Sample!.Call<string>("Short") ?? "It")} costs {UnitPrice(entry)} gold here.\n");
+        Write($"{Cap(entry.Sample!.Call<string>("Short") ?? "It")} costs {UnitPrice(entry, asker)} gold here.\n");
         return true;
     }
 }

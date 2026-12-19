@@ -482,10 +482,14 @@ public abstract class Adventurer : QuestJournal
     private void LearnClassSkills()
     {
         var before = classSkills.ToList();
+        var beforeTraits = classTraits.ToList();
         RefreshClasses();
         BindSkillCommands();
         foreach (var skill in classSkills.Where(k => !before.Contains(k)))
             Tell($"You have learned {skill.Call<string>("QueryTitle")}: {{cmd}}{skill.Call<string>("QueryCommand")}{{/}}.\n");
+        foreach (var trait in classTraits.Where(k => !beforeTraits.Contains(k)))
+            Tell($"You have gained {trait.Call<string>("QueryTitle")}.\n");
+        SyncForks(true);
     }
 
     // Signposts to the Adventurers Guild (docs/specs/play-feel.md, section 15): for a mortal who has never taken a quest, up to level 10.
@@ -606,7 +610,15 @@ public abstract class Adventurer : QuestJournal
             foreach (var sid in cls.Call<List<string>>("QuerySkills") ?? new List<string>())
                 if (cls.Call<int>("QuerySkillLevel", sid) <= Level && SkillFile(sid) is { } skill && !classSkills.Contains(skill)) classSkills.Add(skill); // a skill given at a level waits for it
             foreach (var tid in cls.Call<List<string>>("QueryTraits") ?? new List<string>())
-                if (SkillFile(tid) is { } trait && !classTraits.Contains(trait)) classTraits.Add(trait);
+                if (cls.Call<int>("QueryTraitLevel", tid) <= Level && SkillFile(tid) is { } trait && !classTraits.Contains(trait)) classTraits.Add(trait); // a trait given at a level waits for it
+            foreach (var fid in cls.Call<List<string>>("QueryForks") ?? new List<string>())
+            {
+                // Only the side the character chose, and only once the level is reached: until then neither is had.
+                var side = ForkSide(cls, fid);
+                if (side == "" || cls.Call<int>("QueryForkLevel", fid) > Level || SkillFile(side) is not { } chosen) continue;
+                if (chosen.Call<string>("QueryKind") == "trait") { if (!classTraits.Contains(chosen)) classTraits.Add(chosen); }
+                else if (!classSkills.Contains(chosen)) classSkills.Add(chosen);
+            }
             if (cls.Call<string>("QueryTier") == "archetype")
             {
                 known = true;
@@ -687,6 +699,7 @@ public abstract class Adventurer : QuestJournal
         CheckLevelUp();
         BindSkillCommands();
         Tell($"You are now a {classTitle}.\n");
+        SyncForks(true);
         foreach (var skill in classSkills.Where(k => !had.Contains(k) && k.Call<string>("QueryKind") != "trait" && k.Call<string>("QueryCommand") != ""))
             Tell($"You have learned {skill.Call<string>("QueryTitle")}: {{cmd}}{skill.Call<string>("QueryCommand")}{{/}}.\n");
         PersistNow();
@@ -724,7 +737,9 @@ public abstract class Adventurer : QuestJournal
     private void BindSkillCommands()
     {
         if (ThisPlayer() != Self) return;
-        foreach (var skill in classSkills.Concat(GrantedSkills()))
+        // Both sides of every fork are bound: a fork may be changed by someone else's command, when nothing can be bound for this player;
+        // a word of a side not taken is answered by CmdSkill as no command (it finds no skill).
+        foreach (var skill in classSkills.Concat(GrantedSkills()).Concat(AllForks().SelectMany(f => new[] { f.First, f.Second }).Select(SkillFile).OfType<ObjectRef>()))
         {
             var word = skill.Call<string>("QueryCommand");
             if (!string.IsNullOrEmpty(word)) AddAction(word, CmdSkill);
@@ -776,8 +791,10 @@ public abstract class Adventurer : QuestJournal
                 if (no != null) { Write(no + "\n"); return true; }
                 opening = !QueryInCombat(); // the shot that starts this character's fight; one aimed at a second creature mid-fight is an ordinary shot
                 ambush = opening && sneaking; // the blow that starts the fight from hiding
+                if (!ambush && skill.Call<bool>("QueryFromHidingOnly")) { Write($"{skill.Call<string>("QueryTitle")} can only be used from hiding, as the blow that starts a fight.\n"); return true; }
                 OpenFight(target);
             }
+            else if (skill.Call<bool>("QueryFromHidingOnly")) { Write($"{skill.Call<string>("QueryTitle")} can only be used from hiding, as the blow that starts a fight.\n"); return true; }
             Focus(target);
         }
         if (skill.Call<string>("QueryId") != "tracking") EndSneakLoud(); // every skill but Tracking is loud
@@ -804,8 +821,161 @@ public abstract class Adventurer : QuestJournal
             text.Append("Granted by what you wear or wield (gone when it is removed):\n");
             foreach (var skill in granted) text.Append("  " + SkillLine(skill) + "\n");
         }
+        foreach (var f in WaitingForks())
+            text.Append($"A choice is waiting at level {f.Level}: {f.FirstTitle} or {f.SecondTitle}. Type {{cmd}}choices{{/}}.\n");
+        var (nextLevel, gains) = NextGains();
+        if (gains.Count > 0)
+        {
+            text.Append($"Still to come (level {nextLevel}):\n");
+            foreach (var gain in gains) text.Append("  " + gain + "\n");
+        }
         Write(text.ToString());
         return true;
+    }
+
+    // ---- Forks (docs/BUILDING.md, "Forks") ----
+
+    /// <summary>The side taken at each fork, by the fork's id (the skill or trait id). Held only for a side the class still offers.</summary>
+    [Saved] private Dictionary<string, string> forkChoices = new();
+    private const int MaxForkRecords = 64;
+
+    private readonly record struct ForkInfo(string Id, int Level, string First, string Second, string FirstTitle, string SecondTitle, ObjectRef Class);
+
+    /// <summary>The side of a fork the character has taken, or "" (not chosen, or the class file no longer offers that side).</summary>
+    private string ForkSide(ObjectRef cls, string forkId)
+    {
+        if (!forkChoices.TryGetValue(forkId, out var side)) return "";
+        return side != "" && (side == cls.Call<string>("QueryForkFirst", forkId) || side == cls.Call<string>("QueryForkSecond", forkId)) ? side : "";
+    }
+
+    private IEnumerable<ForkInfo> AllForks()
+    {
+        foreach (var cls in classObjects)
+            foreach (var fid in cls.Call<List<string>>("QueryForks") ?? new List<string>())
+            {
+                var first = cls.Call<string>("QueryForkFirst", fid) ?? "";
+                var second = cls.Call<string>("QueryForkSecond", fid) ?? "";
+                if (SkillFile(first) is not { } a || SkillFile(second) is not { } b) continue;
+                yield return new ForkInfo(fid, cls.Call<int>("QueryForkLevel", fid), first, second, a.Call<string>("QueryTitle") ?? first, b.Call<string>("QueryTitle") ?? second, cls);
+            }
+    }
+
+    /// <summary>The forks whose level is reached and where nothing is chosen yet.</summary>
+    private List<ForkInfo> WaitingForks() => AllForks().Where(f => f.Level <= Level && ForkSide(f.Class, f.Id) == "").ToList();
+
+    /// <summary>The ids of the forks waiting for this character's choice (a copy).</summary>
+    public List<string> QueryForksWaiting() => WaitingForks().Select(f => f.Id).ToList();
+
+    /// <summary>The skill or trait taken at a fork, or "" if none is.</summary>
+    public string QueryForkChoice(string forkId) => AllForks().Where(f => f.Id == forkId).Select(f => ForkSide(f.Class, f.Id)).FirstOrDefault() ?? "";
+
+    private readonly HashSet<string> announcedForks = new();
+
+    /// <summary>Register every waiting fork with the picker (so that "choices" opens it); with announce, say once, in one line, of any not yet said or seen at login.</summary>
+    private void SyncForks(bool announce)
+    {
+        var waitingNow = WaitingForks();
+        if (waitingNow.Count == 0) return;
+        var picker = LoadObject("/secure/picker");
+        var fresh = false;
+        foreach (var f in waitingNow)
+        {
+            try { picker.Call<bool>("Register", Self, "fork:" + f.Id, nameof(OpenFork)); }
+            catch (MudRuntimeException) { }
+            if (announcedForks.Add(f.Id) && announce) fresh = true;
+        }
+        if (fresh) Tell("You have a choice to make: type {cmd}choices{/}.\n");
+    }
+
+    /// <summary>What the picker runs for "choices": open the list of a fork that is still waiting. False when it is not (it is then forgotten).</summary>
+    public bool OpenFork(ObjectRef who, string id)
+    {
+        var from = PreviousObject();
+        if (from == null || from.IsClone || from.ProgramPath != "/secure/picker" || who != Self || (id ?? "").Length < 6) return false;
+        var fork = WaitingForks().Where(f => "fork:" + f.Id == id).Select(f => (ForkInfo?)f).FirstOrDefault();
+        if (fork is not { } f2) return false;
+        var picker = LoadObject("/secure/picker");
+        var options = new List<Dictionary<string, object?>>();
+        foreach (var side in new[] { f2.First, f2.Second })
+        {
+            var skill = SkillFile(side)!;
+            var title = skill.Call<string>("QueryTitle") ?? side;
+            var kind = skill.Call<string>("QueryKind") == "trait" ? "trait" : (skill.Call<string>("QueryCommand") ?? "") != "" ? "skill: " + skill.Call<string>("QueryCommand") : "skill";
+            var summary = skill.Call<string>("QuerySummary") ?? "";
+            var help = skill.Call<string>("QueryHelpText") ?? "";
+            options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", f2.Id + "|" + side, title, $"({kind}) {summary}".Trim(), help != "" ? help : summary, true,
+                WorldConfig().Call<string>("QueryForkCostText", title) ?? "")!);
+        }
+        return picker.Call<bool>("Open", Self, $"Your choice at level {f2.Level}.", options, nameof(TakeFork), null, "You put the choice off. Type {cmd}choices{/} to make it.");
+    }
+
+    /// <summary>What the picker runs when an option of a fork is confirmed. True when it was taken.</summary>
+    public bool TakeFork(ObjectRef who, string optionId)
+    {
+        var from = PreviousObject();
+        if (from == null || from.IsClone || from.ProgramPath != "/secure/picker" || who != Self) return false;
+        var parts = (optionId ?? "").Split('|');
+        if (parts.Length != 2) return false;
+        var fork = WaitingForks().Where(f => f.Id == parts[0]).Select(f => (ForkInfo?)f).FirstOrDefault();
+        if (fork is not { } f2 || (parts[1] != f2.First && parts[1] != f2.Second) || forkChoices.Count >= MaxForkRecords) return false;
+        forkChoices[f2.Id] = parts[1];
+        try { LoadObject("/secure/picker").Call<bool>("Unregister", Self, "fork:" + f2.Id); }
+        catch (MudRuntimeException) { }
+        TellForkTaken(parts[1], "You have chosen");
+        return true;
+    }
+
+    private void TellForkTaken(string sideId, string lead)
+    {
+        RefreshClasses();
+        BindSkillCommands();
+        var skill = SkillFile(sideId);
+        var title = skill?.Call<string>("QueryTitle") ?? sideId;
+        var word = skill?.Call<string>("QueryCommand") ?? "";
+        Tell(skill?.Call<string>("QueryKind") == "trait" || word == "" ? $"{lead} {title}.\n" : $"{lead} {title}: {{cmd}}{word}{{/}}.\n");
+        PersistNow();
+    }
+
+    /// <summary>
+    /// Change a fork that was chosen (a trainer does it): the side taken is given up, any effect of it that is running is ended (see EndEffectsOf), and the other
+    /// side is taken. Returns -1 when refused (the caller is not trusted game code, there is no such fork, nothing is chosen at it, or the new side is not the
+    /// other one), else the number of ranks above I that the character had bought in the side given up, now gone, so that the game can refund them.
+    /// </summary>
+    public int ChangeFork(string forkId, string newId)
+    {
+        var caller = PreviousObject();
+        if (caller == null || caller == Self || !caller.IsAlive || caller.Call<bool>("IsPlayerCharacter") || !TrustedEffectCaller()) return -1;
+        var fork = AllForks().Where(f => f.Id == forkId).Select(f => (ForkInfo?)f).FirstOrDefault();
+        if (fork is not { } f2 || f2.Level > Level) return -1;
+        var old = ForkSide(f2.Class, f2.Id);
+        if (old == "" || (newId != f2.First && newId != f2.Second) || newId == old) return -1;
+        var bought = Math.Max(0, skillRanks.GetValueOrDefault(old) - 1);
+        skillRanks.Remove(old);
+        EndEffectsOf(old);
+        forkChoices[f2.Id] = newId;
+        var oldTitle = SkillFile(old)?.Call<string>("QueryTitle") ?? old;
+        Tell($"You give up {oldTitle}.\n");
+        TellForkTaken(newId, "You take up");
+        return bought;
+    }
+
+    /// <summary>The nearest level above this one at which a class gives something, and what it gives (one line each; a fork reads as a choice between its two).</summary>
+    private (int Level, List<string> Lines) NextGains()
+    {
+        var found = new List<(int Level, string Line)>();
+        foreach (var cls in classObjects)
+        {
+            foreach (var sid in cls.Call<List<string>>("QuerySkills") ?? new List<string>())
+                if (cls.Call<int>("QuerySkillLevel", sid) is var at && at > Level && SkillFile(sid) is { } skill)
+                    found.Add((at, skill.Call<string>("QueryTitle") ?? sid));
+            foreach (var tid in cls.Call<List<string>>("QueryTraits") ?? new List<string>())
+                if (cls.Call<int>("QueryTraitLevel", tid) is var at && at > Level && SkillFile(tid) is { } trait)
+                    found.Add((at, (trait.Call<string>("QueryTitle") ?? tid) + " (trait)"));
+        }
+        foreach (var f in AllForks().Where(f => f.Level > Level)) found.Add((f.Level, $"a choice between {f.FirstTitle} and {f.SecondTitle}"));
+        if (found.Count == 0) return (0, new List<string>());
+        var next = found.Min(x => x.Level);
+        return (next, found.Where(x => x.Level == next).Select(x => x.Line).ToList());
     }
 
     /// <summary>
@@ -1168,6 +1338,7 @@ public abstract class Adventurer : QuestJournal
         equipKit = false;
         inventoryRestored = true;
         BindSkillCommands();
+        SyncForks(false); // a fork still open is registered again with the picker (it holds waiting choices in memory only); nothing is said
     }
 
     /// <summary>
@@ -1273,7 +1444,7 @@ public abstract class Adventurer : QuestJournal
         restBeats = 0;
         if (QueryInCombat() || Vitality >= QueryMaxVitality()) { vitalityCarry = 0; return; }
         var room = Environment();
-        var restBoost = 1 + (RestFactor - 1) * seated / RegenBeats;
+        var restBoost = 1 + (EffectiveRestFactor() - 1) * seated / RegenBeats;
         vitalityCarry += QueryVitalityRegen() * (room != null && room.Call<bool>("QuerySafe") ? 3 : 1) * (1 + QueryMod("regen_out")) * restBoost;
         var whole = (int)Math.Floor(vitalityCarry + 1e-9);
         vitalityCarry -= whole;
@@ -1292,7 +1463,10 @@ public abstract class Adventurer : QuestJournal
         return resting;
     }
 
-    protected override double RegenStateFactor() => resting ? RestFactor : 1.0;
+    protected override double RegenStateFactor() => resting ? EffectiveRestFactor() : 1.0;
+
+    /// <summary>The rest factor here: RestFactor, times the room's own boost (Room.SetRestBoost) while it runs.</summary>
+    private double EffectiveRestFactor() => RestFactor * (Environment()?.Call<double>("QueryRestBoost") is > 1.0 and var boost ? boost : 1.0);
 
     protected override void BeforeSettle()
     {
@@ -1338,7 +1512,7 @@ public abstract class Adventurer : QuestJournal
         restRoom = room.Name;
         restedTold = false;
         restBeats = 0;
-        Write("You sit down to rest.\n");
+        Write("You sit down to rest." + (EffectiveRestFactor() > RestFactor ? " The place is restful." : "") + "\n");
         Say($"{Name} sits down to rest.\n");
         return true;
     }
@@ -1489,7 +1663,7 @@ public abstract class Adventurer : QuestJournal
         foreach (var creature in unaware.ToList())
             if (creature.IsAlive && NoticeRoll(creature, false)) { Spotted(creature); stays = true; }
         if (stays) return false;
-        var cost = LoadObject("/skills/sneak").Call<int>("QueryRoomCostAt", Math.Max(1, QuerySkillRank("sneak")));
+        var cost = SneakRoomCost(LoadObject("/skills/sneak").Call<int>("QueryRoomCostAt", Math.Max(1, QuerySkillRank("sneak"))));
         if (!SpendResources(cost, 0))
         {
             sneaking = false;
@@ -1497,6 +1671,36 @@ public abstract class Adventurer : QuestJournal
         }
         return true;
     }
+
+    /// <summary>
+    /// Forgetting (a skill that lets a fighter slip out of sight, from trusted game code; not a player's own call). Each enemy in the room rolls the sneak notice roll, as an
+    /// aggressive creature does for a sneaking character: one that does not notice (a creature tagged boss always does) forgets the character. The two leave each other's
+    /// fight lists, the creature is among those that have not noticed them again, and the character is told. When no enemy is left the character is hidden (sneaking) and the fight
+    /// is over for them. Returns the creatures that forgot, in the order of the fight; empty if none, or if the caller is not trusted.
+    /// </summary>
+    public List<ObjectRef> SlipAway()
+    {
+        var caller = PreviousObject();
+        var gone = new List<ObjectRef>();
+        if (caller == null || caller == Self || !TrustedCaller(caller) || RestrictedCaller() != null || Dead || Environment() == null) return gone;
+        SyncSneakRoom();
+        var room = Environment();
+        foreach (var enemy in Enemies().Where(e => Environment(e) == room && e.Call<bool>("IsMonster")).ToList())
+        {
+            if (enemy.Call<bool>("HasTag", "boss") || NoticeRoll(enemy, false)) continue;
+            ForgetEnemy(enemy);
+            if (enemy.IsAlive) enemy.Call("ForgetEnemy", Self);
+            spotters.Remove(enemy);
+            if (!unaware.Contains(enemy)) unaware.Add(enemy);
+            gone.Add(enemy);
+            Tell($"{Cap(enemy.Call<string>("QueryLabel") ?? "it")} loses sight of you.\n");
+        }
+        if (gone.Count > 0 && !QueryInCombat()) { sneaking = true; ArmSneakBeat(); }
+        return gone;
+    }
+
+    /// <summary>The Endurance a room costs a sneaker: the skill's number at their rank, changed by the trait mod sneak_cost (-1 is one less), never below 0.</summary>
+    private int SneakRoomCost(int basis) => Math.Max(0, basis + (int)Math.Round(QueryMod("sneak_cost")));
 
     /// <summary>The character did something loud: sneaking ends, and every creature that had not noticed them now has.</summary>
     protected void EndSneakLoud()
@@ -1550,7 +1754,7 @@ public abstract class Adventurer : QuestJournal
         if (QueryInCombat()) { Write("You cannot slip out of sight while you are fighting.\n"); return true; }
         LeaveRest();
         sneaking = true;
-        var cost = skill.Call<int>("QueryRoomCostAt", rank);
+        var cost = SneakRoomCost(skill.Call<int>("QueryRoomCostAt", rank));
         Write($"You begin to move quietly. Each room you enter costs {cost} Endurance.\n");
         return true;
     }
@@ -2475,13 +2679,14 @@ public abstract class Adventurer : QuestJournal
             if (QueryEquipped(slot) is { } item) gear.Add($"{slot}: {item.Call<string>("Short")}");
         text.Append(sheet.Call<string>("Wrap", gear.Count == 0 ? "You have nothing equipped." : "Equipment: " + string.Join(", ", gear)));
         text.Append(sheet.Call<string>("Wrap", QuestLog()));
-        if (QueryResting()) text.Append(sheet.Call<string>("Wrap", $"You are resting: Vitality, Endurance and Focus return {RestFactor:0.#} times as fast. ({{cmd}}stand{{/}} to get up)"));
+        if (WaitingForks().Count > 0) text.Append(sheet.Call<string>("Wrap", "A choice is waiting for you: {cmd}choices{/}."));
+        if (QueryResting()) text.Append(sheet.Call<string>("Wrap", $"You are resting: Vitality, Endurance and Focus return {EffectiveRestFactor():0.#} times as fast" + (EffectiveRestFactor() > RestFactor ? $" (the place is restful: {EffectiveRestFactor() / RestFactor:0.#} times better than usual, for {Environment()?.Call<int>("QueryRestBoostLeft")} more seconds)" : "") + ". ({cmd}stand{/} to get up)"));
         if (sneaking)
         {
             var sneakRank = Math.Max(1, QuerySkillRank("sneak"));
             var sneakSkill = LoadObject("/skills/sneak");
             var notice = sneakSkill.Call<int>("QueryNoticeAt", sneakRank);
-            text.Append(sheet.Call<string>("Wrap", $"You are sneaking (rank {Skill.Roman(sneakRank)}): each room costs {sneakSkill.Call<int>("QueryRoomCostAt", sneakRank)} Endurance" + (notice != 0 ? $", and creatures notice you {-notice} points less often" : "") + $". ({{cmd}}sneak off{{/}} to stop)"));
+            text.Append(sheet.Call<string>("Wrap", $"You are sneaking (rank {Skill.Roman(sneakRank)}): each room costs {SneakRoomCost(sneakSkill.Call<int>("QueryRoomCostAt", sneakRank))} Endurance" + (notice != 0 ? $", and creatures notice you {-notice} points less often" : "") + $". ({{cmd}}sneak off{{/}} to stop)"));
         }
         if (WizUnseen()) text.Append(sheet.Call<string>("Wrap", "You are invisible: mortals and lower wizards cannot see you. ({cmd}vis{/} to be seen)"));
         if (QueryHiddenFromWho()) text.Append("You are keeping out of sight of the who list.\n");
