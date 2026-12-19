@@ -95,24 +95,34 @@ public abstract class Adventurer : QuestJournal
 
     private int Modified(double value, string key) => (int)Math.Round(value * (1 + ClassModifier(key) / 100.0), MidpointRounding.AwayFromZero);
 
+    /// <summary>A percentage from the trait and effect mods (<c>vitality_max_pct</c> and the like, read through QueryMod) on a value already worked out; 0 changes nothing, and a result is never below 1.</summary>
+    private int ModPct(int value, string key)
+    {
+        var pct = QueryMod(key);
+        return pct == 0 ? value : Math.Max(1, (int)Math.Round(value * (1 + pct / 100.0), MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>A regeneration rate with its percentage mod (<c>focus_regen_pct</c> and the like) applied; never below 0.</summary>
+    private double RegenPct(double rate, string key) => rate * Math.Max(0.0, 1 + QueryMod(key) / 100.0);
+
     public override int QueryMaxVitality() =>
-        Modified(vitalityBase + vitalityPerLevel * Level + 2 * QueryAttribute("vigor"), "vitality") + EquipmentVitalityBonus();
+        ModPct(Modified(vitalityBase + vitalityPerLevel * Level + 2 * QueryAttribute("vigor"), "vitality"), "vitality_max_pct") + EquipmentVitalityBonus();
 
     public override int QueryMaxEndurance() =>
-        Modified(enduranceBase + endurancePerLevel * Level + 2 * QueryAttribute("resolve") + QueryAttribute("vigor"), "endurance");
+        ModPct(Modified(enduranceBase + endurancePerLevel * Level + 2 * QueryAttribute("resolve") + QueryAttribute("vigor"), "endurance"), "endurance_max_pct");
 
     public override int QueryMaxFocus() =>
-        Modified(focusBase + focusPerLevel * Level + 2 * QueryAttribute("insight") + QueryAttribute("spirit"), "focus");
+        ModPct(Modified(focusBase + focusPerLevel * Level + 2 * QueryAttribute("insight") + QueryAttribute("spirit"), "focus"), "focus_max_pct");
 
-    public override double QueryEnduranceRegen() =>
-        QueryMaxEndurance() * (EnduranceRegenBase + (QueryAttribute("resolve") + QueryAttribute("vigor")) * EnduranceRegenPerPoint) * (1 + ClassModifier("endurance_regen") / 100.0);
+    public override double QueryEnduranceRegen() => RegenPct(
+        QueryMaxEndurance() * (EnduranceRegenBase + (QueryAttribute("resolve") + QueryAttribute("vigor")) * EnduranceRegenPerPoint) * (1 + ClassModifier("endurance_regen") / 100.0), "endurance_regen_pct");
 
-    public override double QueryFocusRegen() =>
-        QueryMaxFocus() * (FocusRegenBase + (QueryAttribute("insight") + QueryAttribute("spirit")) * FocusRegenPerPoint) * (1 + ClassModifier("focus_regen") / 100.0);
+    public override double QueryFocusRegen() => RegenPct(
+        QueryMaxFocus() * (FocusRegenBase + (QueryAttribute("insight") + QueryAttribute("spirit")) * FocusRegenPerPoint) * (1 + ClassModifier("focus_regen") / 100.0), "focus_regen_pct");
 
     /// <summary>Vitality regained per 10 seconds out of combat, before the safe room and Survival Training.</summary>
-    public override double QueryVitalityRegen() =>
-        (VitalityRegenBase + QueryAttribute("vigor") * VitalityRegenPerVigor) * (1 + ClassModifier("vitality_regen") / 100.0);
+    public override double QueryVitalityRegen() => RegenPct(
+        (VitalityRegenBase + QueryAttribute("vigor") * VitalityRegenPerVigor) * (1 + ClassModifier("vitality_regen") / 100.0), "vitality_regen_pct");
 
     protected override double ClassModifier(string key)
     {
