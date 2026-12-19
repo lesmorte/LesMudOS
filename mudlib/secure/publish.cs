@@ -157,16 +157,26 @@ public class Publish : MudObject
     /// </summary>
     private static List<string> DeclaredNames(string text)
     {
+        // Each "\u" found by IndexOf, not by a loop over every character: the same text as decoding one character at a time, at a
+        // cost that grows with the escapes rather than the characters (a request may hold a million characters, all on one budget).
         var decoded = new StringBuilder(text.Length);
-        for (var i = 0; i < text.Length; i++)
+        var at = 0;
+        while (true)
         {
-            if (text[i] == '\\' && i + 5 < text.Length && text[i + 1] == 'u' && Hex(text.Substring(i + 2, 4)) is { } code)
+            var hit = text.IndexOf("\\u", at, StringComparison.Ordinal);
+            if (hit < 0) break;
+            if (hit + 5 < text.Length && Hex(text.Substring(hit + 2, 4)) is { } code)
             {
-                decoded.Append((char)code);
-                i += 5;
+                decoded.Append(text, at, hit - at).Append((char)code);
+                at = hit + 6;
             }
-            else decoded.Append(text[i]);
+            else
+            {
+                decoded.Append(text, at, hit + 1 - at);
+                at = hit + 1;
+            }
         }
+        decoded.Append(text, at, text.Length - at);
         var words = Words(decoded.ToString());
         var names = new List<string>();
         for (var i = 0; i + 1 < words.Count; i++)
@@ -174,17 +184,20 @@ public class Publish : MudObject
         return names;
     }
 
+    private const string HexDigits = "0123456789abcdefABCDEF";
+
+    /// <summary>The value of four hex digits, or null (no loop: one tick).</summary>
     private static int? Hex(string four)
     {
-        var value = 0;
-        foreach (var c in four)
-        {
-            var digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-            if (digit < 0) return null;
-            value = value * 16 + digit;
-        }
-        return value;
+        var a = HexDigits.IndexOf(four[0]);
+        var b = HexDigits.IndexOf(four[1]);
+        var c = HexDigits.IndexOf(four[2]);
+        var d = HexDigits.IndexOf(four[3]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) return null;
+        return (Digit(a) << 12) | (Digit(b) << 8) | (Digit(c) << 4) | Digit(d);
     }
+
+    private static int Digit(int index) => index >= 16 ? index - 6 : index;
 
     /// <summary>The identifier-like words of a text, in order (an @ before a word is dropped; everything else separates words).</summary>
     private static List<string> Words(string text)
@@ -198,40 +211,6 @@ public class Publish : MudObject
         }
         if (word.Length > 0) words.Add(word.ToString());
         return words;
-    }
-
-    /// <summary>
-    /// The names of the types declared in a file of the mudlib itself (trusted, so read exactly): words after a type keyword at
-    /// brace depth 0, outside comments, strings and character literals.
-    /// </summary>
-    private static List<string> ClassNames(string text)
-    {
-        var code = new StringBuilder(text.Length);
-        var depth = 0;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            var next = i + 1 < text.Length ? text[i + 1] : '\0';
-            if (c == '/' && next == '/') { while (i < text.Length && text[i] != '\n') i++; code.Append(' '); continue; }
-            if (c == '/' && next == '*') { i += 2; while (i + 1 < text.Length && !(text[i] == '*' && text[i + 1] == '/')) i++; i++; code.Append(' '); continue; }
-            if (c == '"' || c == '\'')
-            {
-                var verbatim = i > 0 && (text[i - 1] == '@' || (text[i - 1] == '$' && i > 1 && text[i - 2] == '@'));
-                var quote = c;
-                i++;
-                while (i < text.Length && text[i] != quote) { if (!verbatim && text[i] == '\\') i++; else if (verbatim && i + 1 < text.Length && text[i] == '"' && text[i + 1] == '"') i++; i++; }
-                code.Append(' ');
-                continue;
-            }
-            if (c == '{') { depth++; code.Append(' '); continue; }
-            if (c == '}') { depth--; code.Append(' '); continue; }
-            code.Append(depth == 0 ? c : ' ');
-        }
-        var words = Words(code.ToString());
-        var names = new List<string>();
-        for (var i = 0; i + 1 < words.Count; i++)
-            if (TypeKeywords.Contains(words[i]) && !TypeKeywords.Contains(words[i + 1])) names.Add(words[i + 1]);
-        return names;
     }
 
     /// <summary>
@@ -257,32 +236,6 @@ public class Publish : MudObject
             if (bad) return $"line {line}, column {column}: U+{u:X4}";
         }
         return null;
-    }
-
-    /// <summary>Every class name declared at the top level of the mudlib's own files (outside /wiz and outside one directory).</summary>
-    private void MudlibClasses(string dir, string skip, Dictionary<string, string> into, int depth)
-    {
-        if (depth > 12) return;
-        var entries = GetDir(dir == "" ? "/" : dir);
-        if (entries == null) return;
-        foreach (var entry in entries)
-        {
-            if (entry.IsLink) continue;
-            var path = dir + "/" + entry.Name;
-            if (entry.IsDirectory)
-            {
-                if (path == "/wiz" || path == skip) continue;
-                MudlibClasses(path, skip, into, depth + 1);
-            }
-            else if (entry.Name.EndsWith(".cs"))
-            {
-                string? text;
-                try { text = ReadFile(path); }
-                catch (MudRuntimeException) { continue; }
-                if (text == null) continue;
-                foreach (var name in ClassNames(text)) into.TryAdd(name, path);
-            }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -355,8 +308,15 @@ public class Publish : MudObject
         return result;
     }
 
-    /// <summary>What is wrong with a set of files as content for the real game, or null: other wizards' paths, clashing class names.</summary>
-    private string? ContentProblem(Dictionary<string, string> rewritten, string dest)
+    /// <summary>
+    /// What is wrong with a set of files as content for the real game, or null: other wizards' paths, clashing class names.
+    ///
+    /// The mudlib's own type names come from the driver (MudlibTypeNames: read by the C# parser, kept per file, no evaluation cost),
+    /// outside /wiz and outside the destination itself. It fails closed: a mudlib file that cannot be indexed (unreadable, over
+    /// 256 KB, not parsing) refuses the request, naming the file to a wizard of level 5 or higher; and if the check cannot be made
+    /// at all, the request is refused too.
+    /// </summary>
+    private string? ContentProblem(Dictionary<string, string> rewritten, string dest, int level)
     {
         foreach (var (file, text) in rewritten)
             if (text.ToLowerInvariant().Contains("/wiz/") || text.ToLowerInvariant().Contains("\"/wiz\""))
@@ -365,8 +325,18 @@ public class Publish : MudObject
         foreach (var (file, text) in rewritten)
             foreach (var name in DeclaredNames(text).Distinct())
                 if (!mine.TryAdd(name, file)) return $"the class name {name} is used twice ({mine[name]} and {file}).";
-        var theirs = new Dictionary<string, string>();
-        MudlibClasses("", dest, theirs, 0);
+        IReadOnlyDictionary<string, string> theirs;
+        try { theirs = MudlibTypeNames("/wiz", dest); }
+        catch (MudlibIndexException e)
+        {
+            return level >= LevelDecide
+                ? $"the class-name check could not finish: {e.File} could not be indexed ({e.Reason}). Every file of the mudlib must be readable, at most 256 KB and parse as C#."
+                : $"the class-name check could not finish: a file of the mudlib could not be indexed. Ask a wizard of level {LevelDecide} or higher: the same refusal names the file to them.";
+        }
+        catch (MudRuntimeException)
+        {
+            return "the class-name check could not finish: the mudlib's class names could not be listed. Ask a wizard of level 10.";
+        }
         foreach (var (name, file) in mine)
             if (theirs.TryGetValue(name, out var other)) return $"the class name {name} in {file} is already used by {other}.cs: class names must be unique in the mudlib.";
         return null;
@@ -393,11 +363,13 @@ public class Publish : MudObject
         if (refusal != null) return refusal + "\n";
         var contents = ReadAll(source, out var problem);
         if (contents == null) return problem + "\n";
+        // The size first: every later check reads every character on this command's evaluation budget, which a request of at most
+        // MaxRequestChars characters fits with room to spare (tests/publish_index_test.py), and a larger one need not be read.
+        var size = contents.Values.Sum(t => t.Length);
+        if (size > MaxRequestChars) return $"Not submitted: {source} holds {size} characters; a request can hold at most {MaxRequestChars}.\n";
         foreach (var (file, text) in contents.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             if (Unprintable(text) is { } where)
                 return $"Not submitted: {source}/{file}, {where}: only printable characters, tabs and line ends can be published (a reviewer must see every character).\n";
-        var size = contents.Values.Sum(t => t.Length);
-        if (size > MaxRequestChars) return $"Not submitted: {source} holds {size} characters; a request can hold at most {MaxRequestChars}.\n";
 
         // Every file must compile where it is now, in the workshop. A file already compiled from exactly its present text is not
         // compiled again; the others are, for at most three seconds in this command (the second review's C2: one command must not
@@ -419,7 +391,7 @@ public class Publish : MudObject
                    "Compile them with update (or wait a moment and submit again: each submit compiles for a few seconds).\n";
 
         var rewritten = contents.ToDictionary(kv => kv.Key, kv => Rewrite(kv.Value, source, dest));
-        var content = ContentProblem(rewritten, dest);
+        var content = ContentProblem(rewritten, dest, actor.Level);
         if (content != null) return "Not submitted: " + content + "\n";
 
         // A newer request for the same work replaces one still waiting.
@@ -608,7 +580,7 @@ public class Publish : MudObject
 
         // 2. Rewritten for the destination, and still fit for the real game.
         var rewritten = contents.ToDictionary(kv => kv.Key, kv => Rewrite(kv.Value, source, dest));
-        if (ContentProblem(rewritten, dest) is { } content) return "Not approved: " + content + "\n";
+        if (ContentProblem(rewritten, dest, actor.Level) is { } content) return "Not approved: " + content + "\n";
 
         // 3. Write, compile, load; undo everything on any failure.
         var prior = PublishedAt(dest);

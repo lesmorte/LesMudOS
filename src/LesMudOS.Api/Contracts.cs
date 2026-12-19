@@ -20,7 +20,7 @@ public interface IMaster
     /// <summary>May the caller write this save path?</summary>
     bool ValidWrite(string path, ObjectRef caller);
 
-    /// <summary>May the caller perform a privileged operation: "update", "shutdown", "destruct", "exec", "admin-secret", "get-dir", "read-file", "write-file", "make-dir", "remove-file", "remove-dir"? arg is the target, if any.</summary>
+    /// <summary>May the caller perform a privileged operation: "update", "shutdown", "destruct", "exec", "admin-secret", "get-dir", "read-file", "write-file", "make-dir", "remove-file", "remove-dir", "type-names"? arg is the target, if any.</summary>
     bool ValidOperation(string operation, ObjectRef caller, string? arg);
 
     /// <summary>A runtime or compile error occurred during an execution started by or for the given object.</summary>
@@ -71,6 +71,25 @@ public sealed class SavedAttribute : Attribute { }
 public class MudRuntimeException : Exception
 {
     public MudRuntimeException(string message) : base(message) { }
+}
+
+/// <summary>
+/// MudlibTypeNames could not index a mudlib source file (it cannot be read, is over the size limit or does not parse). The check
+/// that asked must refuse: an index with a file left out would let a clash with that file through.
+/// </summary>
+public sealed class MudlibIndexException : MudRuntimeException
+{
+    /// <summary>The mudlib path of the file (or directory), with its extension: "/std/room.cs".</summary>
+    public string File { get; }
+
+    /// <summary>Why it could not be indexed, in a few words (never a path on the host).</summary>
+    public string Reason { get; }
+
+    internal MudlibIndexException(string file, string reason) : base($"{file} could not be indexed: {reason}")
+    {
+        File = file;
+        Reason = reason;
+    }
 }
 
 /// <summary>The current execution used more than its budget of ticks.</summary>
@@ -232,6 +251,7 @@ internal interface IDriverServices
     string Sha256(string text);
     IReadOnlyList<DirEntry>? GetDir(ObjectRef caller, string path);
     string? ReadFile(ObjectRef caller, string path);
+    IReadOnlyDictionary<string, string> MudlibTypeNames(ObjectRef caller, string[] skip);
     void WriteFile(ObjectRef caller, string path, string content);
     bool CopyFile(ObjectRef caller, string from, string to);
     bool RenameFile(ObjectRef caller, string from, string to);

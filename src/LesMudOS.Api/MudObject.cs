@@ -370,6 +370,16 @@ public abstract class MudObject
     protected string? ReadFile(string path) => D.ReadFile(Self, path);
 
     /// <summary>
+    /// The type names declared by the mudlib's own source files: each name to the path (without ".cs") of the first file that
+    /// declares it. Every class, struct, interface, enum, record and delegate not nested in another type, read by the C# parser,
+    /// in every .cs file of the mudlib except under the directories named in skip (clean absolute paths; "/" is refused). Computed
+    /// by the driver without evaluation cost and kept per file by size and modification time. Throws MudlibIndexException, naming
+    /// the file, if a file cannot be read, is over 256 KB or does not parse: nothing is left out silently. Subject to
+    /// master.ValidOperation("type-names", caller, path) for each skipped path, and for "" when none is.
+    /// </summary>
+    protected IReadOnlyDictionary<string, string> MudlibTypeNames(params string[] skip) => D.MudlibTypeNames(Self, skip ?? Array.Empty<string>());
+
+    /// <summary>
     /// Create or replace a mudlib file. The directory must exist. The write is
     /// atomic: readers see the old file or the new one, never half of each.
     /// Content over 256 KB is refused. Writing a file does not recompile it;
