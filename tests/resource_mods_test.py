@@ -15,6 +15,7 @@ Usage (from the repository root, after `dotnet build`):
 import io
 import os
 import re
+import shutil
 import sys
 from contextlib import redirect_stdout
 
@@ -161,14 +162,20 @@ def main():
         t.quiet(plain, 22.0)
         vp, vf = gauges(plain)[0] - v0p, gauges(flowing)[0] - v0f
         check("regen: Vitality returns, and with vitality_regen_pct 100 more of it", f"{vp >= 1 and vf >= vp + 1}", "True")
+        # ---- the lint's range for the six keys (a copy of the mudlib with a trait that is out of range)
+        bad = os.path.join(run.work, "bad")
+        shutil.copytree(run.mudlib, bad)
+        h.write(bad, "/skills/rm_wild", k.trait("RmWildTrait", "Wild", '        Mods["focus_max_pct"] = 5000; Mods["vitality_regen_pct"] = -150; Mods["endurance_max_pct"] = 20;'))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            status = lint_area.run(bad, "/skills/")
+        check("lint: a percent outside -100 to 1000 is an error (check 26)", out.getvalue(), 'Mods["focus_max_pct"] = 5000: a percent from -100 to 1000',
+              'Mods["vitality_regen_pct"] = -150: a percent from -100 to 1000', absent=("endurance_max_pct",))
+        check("lint: and the exit status is 1", f"{status}", "1")
     except BaseException:
         run.abort()
         raise
     run.finish("resource mods")
-
-    # ---- the lint's range for the six keys
-    check("lint: the six keys are known to it", f"{sorted(lint_area.RESOURCE_PCT_KEYS)}",
-          str(sorted(f"{r}_{w}_pct" for r in ("vitality", "endurance", "focus") for w in ("max", "regen"))))
 
 
 if __name__ == "__main__":
