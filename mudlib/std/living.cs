@@ -65,6 +65,10 @@ public class CombatAction
     public string BonusTag = "";
     /// <summary>The id of an item the skill uses up when it begins ("" for none).</summary>
     public string ConsumeItem = "";
+    /// <summary>The blow cannot be dodged (a ward, the hit roll and a block still apply).</summary>
+    public bool NoDodge;
+    /// <summary>A skill that may be used once in a fight (Living.QueryFightUseSpent).</summary>
+    public bool OncePerFight;
 }
 
 /// <summary>
@@ -95,6 +99,9 @@ public class TimedEffect
     public int Charges;
     public Dictionary<string, double> Shot = new();
     public string ShotWording = "";
+    /// <summary>The effect ends as soon as its bearer is in another room (EndEffectOnMove), with this line.</summary>
+    public bool EndsOnMove;
+    public string MoveLine = "";
 }
 
 /// <summary>
@@ -241,7 +248,7 @@ public abstract class Living : Thing
 
     public int QueryArmor()
     {
-        var total = Armor + (int)Math.Round(QueryMod("armor"));
+        var total = Armor + (int)Math.Round(QueryMod("armor")) + MarkArmor();
         foreach (var item in QueryEquipment()) total += item.Call<int>("QueryArmorValue");
         return total;
     }
@@ -267,7 +274,7 @@ public abstract class Living : Thing
     private static int Clamp(int value, int low, int high) => Math.Max(low, Math.Min(high, value));
 
     /// <summary>Chance in percent to dodge an attack.</summary>
-    public int QueryDodge() => Clamp(Dodge + (int)Math.Round(QueryMod("dodge")), 0, 75);
+    public int QueryDodge() => Clamp(Dodge + (int)Math.Round(QueryMod("dodge") + EquipmentStat("dodge")), 0, 75);
 
     /// <summary>Chance in percent to block a hit: 15 with a shield (or the creature's own), plus effects. 0 without one.</summary>
     public int QueryBlock()
@@ -340,7 +347,10 @@ public abstract class Living : Thing
     public int ScaleHealingFor(int amount, ObjectRef? target)
     {
         var scaled = ScaleHealing(amount);
-        return target == null || target == Self ? scaled : Math.Max(1, (int)Math.Round(scaled * (1 + QueryMod("healing_others_pct") / 100.0), MidpointRounding.AwayFromZero));
+        if (target != null && target != Self) scaled = Math.Max(1, (int)Math.Round(scaled * (1 + QueryMod("healing_others_pct") / 100.0), MidpointRounding.AwayFromZero));
+        // What the one healed carries: the mod healing_received_pct (from an effect on them, say) adds its percentage to a healing that is scaled here.
+        var received = target == null || target == Self ? QueryMod("healing_received_pct") : target.IsAlive ? target.Call<double>("QueryMod", "healing_received_pct") : 0;
+        return Math.Abs(received) < 0.0001 ? scaled : Math.Max(1, (int)Math.Round(scaled * (1 + received / 100.0), MidpointRounding.AwayFromZero));
     }
 
     /// <summary>The seconds a named skill's effect lasts for this user: the skill's number, longer by the trait mod duration_pct_SKILLID (100 is twice as long). A skill asks it for each effect it places.</summary>
@@ -862,6 +872,31 @@ public abstract class Living : Thing
     public void RemoveEffect(string id) => effects.Remove(id);
 
     /// <summary>
+    /// Tie a running effect of this creature to the place it stands in: the effect ends the moment the creature is in another room, by whatever way (an exit, a
+    /// flight, being moved), and the creature reads the line ("" for none). Only trusted code may; false if there is no such effect. Placing the effect again
+    /// (AddEffect with the same id) unties it: call this again after it.
+    /// </summary>
+    public bool EndEffectOnMove(string id, string line = "")
+    {
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || !effects.TryGetValue(id ?? "", out var effect) || (line ?? "").Length > 200) return false;
+        effect.EndsOnMove = true;
+        effect.MoveLine = line ?? "";
+        return true;
+    }
+
+    public override void OnMoved(ObjectRef? from)
+    {
+        base.OnMoved(from);
+        if (from == null || from == Environment()) return;
+        foreach (var effect in LiveEffects().Where(e => e.EndsOnMove).ToList())
+        {
+            effects.Remove(effect.Id);
+            if (effect.MoveLine != "") Tell(effect.MoveLine + "\n");
+        }
+        SettleWard();
+    }
+
+    /// <summary>
     /// End every running effect of a skill: the effect whose id is the skill's id and those whose ids begin with the skill's id and a dot ("guard.ward"),
     /// whatever kind (a timed effect, a tick, a one-shot). Returns how many were ended. Only trusted code may (a fork changed by a trainer calls it).
     /// </summary>
@@ -1377,6 +1412,7 @@ public abstract class Living : Thing
         if (Dead || enemy == Self || !enemy.IsAlive) return;
         if (!enemies.Contains(enemy)) enemies.Add(enemy);
         absentSince.Remove(enemy);
+        if (!wasFighting) fightSerial++; // a new fight: what may be done once in a fight may be done again
         wasFighting = true;
         Kick();
         Engaged();
@@ -1437,7 +1473,35 @@ public abstract class Living : Thing
     {
         enemies.Remove(enemy);
         absentSince.Remove(enemy);
+        if (provokedBy == enemy) provokedBy = null;
         CheckFightOver();
+    }
+
+    // ---- Combat: a forced target ----
+
+    private ObjectRef? provokedBy;
+    private long provokedUntil;
+
+    /// <summary>
+    /// Make this creature turn on one enemy for this many seconds: it joins the fight with them if it was not in it, and every action it begins in that time is
+    /// against them while they are here, whoever comes first in its list. A later provocation replaces the earlier. It says nothing and rolls nothing: the skill
+    /// asks /secure/control first how strongly it holds. Never on a player. Only trusted code may; 0 seconds releases it. False if refused, or if the two may not fight.
+    /// </summary>
+    public bool Provoke(ObjectRef by, int seconds)
+    {
+        if (Dead || !Self.IsAlive || IsPlayerCharacter() || by == null || by == Self || !by.IsAlive || !TrustedEffectCaller() || seconds < 0 || seconds > 600) return false;
+        if (seconds == 0) { if (provokedBy == by) provokedBy = null; return true; }
+        if (!enemies.Contains(by) && !BeginFight(by, false, false)) return false;
+        provokedBy = by;
+        provokedUntil = TimeMs() + seconds * 1000L;
+        return true;
+    }
+
+    /// <summary>The one this creature is made to fight now, or null.</summary>
+    public ObjectRef? QueryProvokedBy()
+    {
+        if (provokedBy != null && (provokedUntil <= TimeMs() || !provokedBy.IsAlive || provokedBy.Call<bool>("IsDead") || !enemies.Contains(provokedBy))) provokedBy = null;
+        return provokedBy;
     }
 
     /// <summary>Drop every enemy, and make them drop this creature.</summary>
@@ -1475,6 +1539,7 @@ public abstract class Living : Thing
     private ObjectRef? FirstPresentEnemy()
     {
         var room = Environment();
+        if (room != null && provokedBy != null && QueryProvokedBy() is { } forced && Environment(forced) == room) return forced;
         return room == null ? null : enemies.FirstOrDefault(e => e.IsAlive && Environment(e) == room);
     }
 
@@ -1483,6 +1548,7 @@ public abstract class Living : Thing
         if (enemies.Count == 0) ForgetDamageIfRecovered();
         if (enemies.Count > 0 || !wasFighting) return;
         wasFighting = false;
+        provokedBy = null;
         actionsTaken = 0;
         ClearFightBars();
         FightEnded();
@@ -1636,6 +1702,11 @@ public abstract class Living : Thing
             Tell(SkillWaitRefusal(action.Id, action.Name) + "\n");
             action = null;
         }
+        if (action != null && action.OncePerFight && FightUseRefusal(action.Id, action.Name) is { } spent)
+        {
+            Tell(spent + "\n");
+            action = null;
+        }
         if (action != null && !CanPay(action))
         {
             Tell($"You no longer have the strength or the focus for {action.Name}.\n");
@@ -1678,6 +1749,7 @@ public abstract class Living : Thing
         }
         var now = TimeMs();
         if (action.WaitSeconds > 0 && action.Skill != null) skillWaits[action.Id] = now + action.WaitSeconds * 1000L;
+        if (action.OncePerFight) fightUses[action.Id] = (fightSerial, now);
         var prep = PrepMs(action);
         lastActionId = action.Id; lastActionName = action.Name; lastActionAt = now; lastActionSpecial = actions.Count > 1 && actions[0] != action && actions.Contains(action);
         current = action;
@@ -1867,10 +1939,10 @@ public abstract class Living : Thing
         var theirs = dark ? "something" : target.Call<string>("QueryLabel") ?? "it";
 
         // 0. A ward on the defender refuses the blow before anything is rolled.
-        if (target.Call<bool>("ConsumeWard", Self)) return;
+        if (target.Call<int>("QueryWard") > 0 && target.Call<bool>("ConsumeWard", Self, ActionReach(action), RollPlainBlow())) return;
 
         // 1. The defender's dodge, before the hit roll.
-        if (target.Call<bool>("RollDodge"))
+        if (!action.NoDodge && target.Call<bool>("RollDodge"))
         {
             Tell($"{Cap(theirs)} dodges your attack.\n");
             TellObject(target, $"You dodge {self_}'s attack.\n");
@@ -1884,7 +1956,9 @@ public abstract class Living : Thing
         var roll = Random(20) + 1;
         var need = 10 + target.Call<int>("QueryArmor") + target.Call<int>("QueryDefense");
         var lightPenalty = lightLevel >= 1 ? 0 : light.Call<int>("ToHitPenalty", lightLevel, ActionAtRange(action), QueryDarkSight());
-        var hit = roll == 20 || (roll != 1 && roll + QueryAttack() + action.ToHitBonus + lightPenalty >= need);
+        // What a skill adds against this very target, and what the marks on the target add for this attacker (a mark for a number of blows is used up here).
+        var against = (action.Skill?.Call<int>("QueryToHitAgainst", Self, target) ?? 0) + target.Call<int>("TakeMarkToHit", Self);
+        var hit = roll == 20 || (roll != 1 && roll + QueryAttack() + action.ToHitBonus + lightPenalty + against >= need);
         var forcedMiss = false;
         if (hit && target.Call<string>("TakeIncomingShot", Self) is { Length: > 0 } incoming)
         {
@@ -1919,12 +1993,15 @@ public abstract class Living : Thing
         // (the mod "damage_while_EFFECTID"). Both are part of the roll, so Physical Power scales them with the rest.
         var flat = action.BonusDamage;
         if (action.BonusTag != "" && (target.Call<List<string>>("QueryTags") ?? new List<string>()).Contains(action.BonusTag)) flat = action.BonusVsAmount;
+        flat += action.Skill?.Call<int>("QueryDamageAgainst", Self, target) ?? 0;
         foreach (var live in LiveEffects()) flat += (int)Math.Round(QueryMod("damage_while_" + live.Id));
         var damage = ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage")) + flat));
         damage = Math.Max(1, ModifyDamage(damage, target)) * Math.Max(1, action.DamageMultiplier);
         // Against a target below a share of its Vitality a skill may have another factor (replacing its ordinary one).
         var factor = action.DamageFactor;
         if (action.LowShare > 0 && target.Call<int>("QueryVitality") * 100.0 < action.LowShare * target.Call<int>("QueryMaxVitality")) factor = action.LowFactor;
+        // The skill's own word on its factor against this target (a mark it reads, say): 0 leaves the factor as it is.
+        if (action.Skill?.Call<double>("QueryFactorAgainst", Self, target) is > 0 and var own_) factor = own_;
         if (Math.Abs(factor - 1.0) > 0.0001) damage = Math.Max(1, (int)Math.Round(damage * factor, MidpointRounding.AwayFromZero));
         // A trait may add a damage percentage against creatures with a tag (the mod "damage_vs_TAG").
         var versus = 0.0;
@@ -2103,6 +2180,9 @@ public abstract class Living : Thing
     private int wardCharges;
     private long wardUntil;
     private string wardWording = "";
+    private ObjectRef? wardSkill, wardHold;  // the skill told of a refusal; the object the ward lasts no longer than
+    private bool wardMelee;                  // refuses melee blows only
+    private string wardEndLine = "";
     private long moveBarUntil;
     private string moveBarWording = "";
     private long lastBarLine;                // the last "holds back" line (at most one in six seconds)
@@ -2128,6 +2208,7 @@ public abstract class Living : Thing
         if (barredActions.Count > 0) foreach (var key in barredActions.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList()) barredActions.Remove(key);
         if (restraints.Count > 0) restraints.RemoveAll(r => r.until <= now || !r.from.IsAlive || r.from.Call<bool>("IsDead"));
         if (wardCharges > 0 && wardUntil <= now) wardCharges = 0;
+        SettleWard();
     }
 
     private void ClearFightBars() { barredActions.Clear(); restraints.Clear(); }
@@ -2142,7 +2223,7 @@ public abstract class Living : Thing
     private string ActionReach(CombatAction action) => action.Reach != "" ? action.Reach : QueryAttackReach();
 
     /// <summary>
-    /// Bar an action for this many seconds: by its id ("power"), or by its kind ("summon" for any call for help). A barred action is never begun: a
+    /// Bar an action for this many seconds: by its id ("power"), by its kind ("summon" for any call for help), or "prepare" for every action that needs a wind-up. A barred action is never begun: a
     /// creature takes another (the first declared action that is not barred, else its plain attack, else it waits), a player is refused at the
     /// command. 0 seconds lifts the bar; a second bar keeps the longer. True if the bar was set.
     /// </summary>
@@ -2167,7 +2248,11 @@ public abstract class Living : Thing
     /// <summary>Is this action id (or kind) barred now? Content that chooses its own special actions asks this ("summon").</summary>
     public bool QueryActionBarred(string idOrKind) => QueryBarLeft(idOrKind) > 0;
 
-    private bool ActionBarred(CombatAction action) => QueryBarLeft(action.Id) > 0 || QueryBarLeft(action.Kind) > 0;
+    private bool ActionBarred(CombatAction action) => BarLeftOn(action) > 0;
+
+    /// <summary>Seconds left on whatever bars this action: its id, its kind, or "prepare" (any action with a wind-up).</summary>
+    private int BarLeftOn(CombatAction action) =>
+        Math.Max(Math.Max(QueryBarLeft(action.Id), QueryBarLeft(action.Kind)), action.Preparation > 0 ? QueryBarLeft("prepare") : 0);
 
     /// <summary>
     /// Bar this creature from making melee attacks against one creature (the one that served it) for this many seconds. The bar ends if that creature
@@ -2221,9 +2306,21 @@ public abstract class Living : Thing
     /// to the room" with {bearer} and {attacker}. What it does not stop: a spell that needs no hit roll (Arcane Bolt), a creature's special actions that are
     /// not attacks, damage over time. A blow of an action with several hits is refused one blow at a time.
     /// </summary>
-    public bool GrantWard(int attacks, int seconds, string wording = "")
+    public bool GrantWard(int attacks, int seconds, string wording = "") => GrantWard(attacks, seconds, wording, null, false, null, "");
+
+    /// <summary>
+    /// As above, with more to it. skill: its OnWard(bearer, attacker, damage) is called after each blow the ward refuses, with the damage the blow would have
+    /// rolled. meleeOnly: a blow from a distance is let through and uses no charge. hold: the ward lasts only while that object is in the bearer's room (a
+    /// lamp, a banner); when it is gone, or the bearer leaves it, the ward ends and the bearer reads endLine ("" for none).
+    /// </summary>
+    public bool GrantWard(int attacks, int seconds, string wording, ObjectRef? skill, bool meleeOnly, ObjectRef? hold, string endLine)
     {
-        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || attacks < 0 || attacks > 20 || seconds < 0 || seconds > 600) return false;
+        if (Dead || !Self.IsAlive || !TrustedEffectCaller() || attacks < 0 || attacks > 20 || seconds < 0 || seconds > 600 || (endLine ?? "").Length > 200) return false;
+        if (hold != null && (!hold.IsAlive || Environment(hold) != Environment())) return false;
+        wardSkill = skill;
+        wardMelee = meleeOnly;
+        wardHold = hold;
+        wardEndLine = endLine ?? "";
         wardCharges = seconds == 0 ? 0 : attacks;
         wardUntil = TimeMs() + seconds * 1000L;
         wardWording = (wording ?? "").Length > 400 ? "" : wording ?? "";
@@ -2237,14 +2334,37 @@ public abstract class Living : Thing
         return wardCharges;
     }
 
+    /// <summary>End the ward if the object it was tied to is gone or no longer in the bearer's room. Safe for anyone to call: it only ever finds what is already so.</summary>
+    public void SettleWard()
+    {
+        if (wardHold == null || (wardHold.IsAlive && Environment(wardHold) == Environment())) return;
+        wardHold = null;
+        var on = wardCharges > 0 && wardUntil > TimeMs();
+        wardCharges = 0;
+        if (on && wardEndLine != "" && !Dead && Self.IsAlive) Tell(wardEndLine + "\n");
+    }
+
+    /// <summary>What a plain blow of this creature would roll now, before any critical or block: what a ward's skill is told it refused.</summary>
+    private int RollPlainBlow()
+    {
+        var low = QueryDamageMin();
+        var high = Math.Max(low, QueryDamageMax());
+        return ScalePhysicalDamage(Math.Max(1, low + Random(high - low + 1) + (int)Math.Round(QueryMod("damage"))));
+    }
+
     /// <summary>
     /// The attacker's own call, from its Attack, before the dodge and the hit roll: true if the blow is refused (one charge used; the refusal is told to
     /// all three). Nothing else can use a charge.
     /// </summary>
-    public bool ConsumeWard(ObjectRef attacker)
+    public bool ConsumeWard(ObjectRef attacker) => ConsumeWard(attacker, "melee", 0);
+
+    /// <summary>As above, with the reach of the blow and the damage it would have rolled.</summary>
+    public bool ConsumeWard(ObjectRef attacker, string reach, int rolled)
     {
         if (Dead || !Self.IsAlive || wardCharges <= 0 || attacker == null || PreviousObject() != attacker || !attacker.IsAlive || attacker.Domain != Self.Domain) return false;
         if (wardUntil <= TimeMs()) { wardCharges = 0; return false; }
+        SettleWard();
+        if (wardCharges <= 0 || (wardMelee && reach != "melee")) return false;
         wardCharges--;
         var room = Environment();
         var dark = room != null && room.Call<string>("QueryLightState") == "dark";
@@ -2255,6 +2375,7 @@ public abstract class Living : Thing
         TellObject(attacker, (words[0] != "" ? Fill(words[0], names) : $"{Cap(mine)} is warded: your attack is refused.") + "\n");
         TellObject(Self, (words.Length > 1 && words[1] != "" ? Fill(words[1], names) : $"{Cap(theirs)}'s attack on you is refused.") + "\n");
         if (room != null) TellRoom(room, (words.Length > 2 && words[2] != "" ? Fill(words[2], names) : $"{Cap(theirs)}'s attack on {mine} is refused.") + "\n", attacker, Self);
+        if (wardSkill != null && wardSkill.IsAlive) wardSkill.Call("OnWard", Self, attacker, Math.Max(0, rolled));
         return true;
     }
 
@@ -2323,7 +2444,7 @@ public abstract class Living : Thing
         var player = IsPlayerCharacter();
         if (ActionBarred(action))
         {
-            var left = Math.Max(QueryBarLeft(action.Id), QueryBarLeft(action.Kind));
+            var left = BarLeftOn(action);
             var replacement = player ? null : actions.FirstOrDefault(a => !ActionBarred(a));
             if (replacement == null) { var basic = BasicAttack(); if (!ActionBarred(basic)) replacement = basic; }
             if (player) Tell($"You cannot use {action.Name} for {left} more second{(left == 1 ? "" : "s")}.\n");
@@ -2388,6 +2509,149 @@ public abstract class Living : Thing
         return $"You cannot cast {title} again so soon: {left} second{(left == 1 ? "" : "s")} left before you may.";
     }
 
+    // ---- Combat: what may be done once in a fight ----
+
+    private const int FightUseGap = 60; // seconds that must pass between two uses in any case, so that ending a fight and starting another gains nothing
+    private int fightSerial;
+    private readonly Dictionary<string, (int fight, long at)> fightUses = new();
+
+    /// <summary>Has this creature used that once-a-fight skill in the fight now on, or in the last minute?</summary>
+    public bool QueryFightUseSpent(string skillId) => FightUseRefusal(skillId ?? "", "") != null;
+
+    private string? FightUseRefusal(string skillId, string title)
+    {
+        if (!fightUses.TryGetValue(skillId, out var use)) return null;
+        if (use.fight == fightSerial && wasFighting) return $"You have already used {title} in this fight.";
+        var left = use.at + FightUseGap * 1000L - TimeMs();
+        return left <= 0 ? null : $"You cannot use {title} again for {(left + 999) / 1000} more second{((left + 999) / 1000 == 1 ? "" : "s")}.";
+    }
+
+    // ---- Combat: marks held on a creature ----
+    // A mark is one fighter's note on one creature: a number of steps, points to hit for its holder (or for every player), points of armour, for some
+    // seconds and, if it says so, a number of the holder's blows. The one who holds it has one mark of each id, on one creature; a new one moves it. The
+    // creature keeps it, so it goes with the creature. Nothing is saved.
+
+    /// <summary>One mark on this creature.</summary>
+    private sealed class HeldMark
+    {
+        public string Id = "";
+        public ObjectRef? Holder;
+        public long Until;
+        public int Steps, ToHit, ArmorEach, Blows;
+        public bool Everyone;
+    }
+
+    private readonly List<HeldMark> marksOnMe = new();
+    private readonly Dictionary<string, ObjectRef> marksHeld = new();
+
+    private void PruneMarks()
+    {
+        if (marksOnMe.Count == 0) return;
+        var now = TimeMs();
+        marksOnMe.RemoveAll(m => m.Until <= now || m.Holder == null || !m.Holder.IsAlive);
+    }
+
+    /// <summary>
+    /// Put this creature's own mark on another, in place of any mark of the same id it holds elsewhere or there. steps is a number the holder's skills read back
+    /// (QueryMarkSteps). options, all optional: "tohit=2" (points on a blow against the creature), "all=1" (for every player's blows, not the holder's alone),
+    /// "armor=-1" (points of armour for each step), "blows=1" (gone after that many blows of the holder's that were rolled). Only trusted code may; false if refused.
+    /// </summary>
+    public bool PlaceMark(ObjectRef target, string id, int seconds, int steps, string options = "")
+    {
+        if (Dead || !Self.IsAlive || target == null || target == Self || !target.IsAlive || target.Domain != Self.Domain || !TrustedEffectCaller()) return false;
+        if (string.IsNullOrEmpty(id) || id.Length > 40 || seconds < 1 || seconds > 3600 || steps < 0 || steps > 100 || marksHeld.Count > 20) return false;
+        var o = new Dictionary<string, double>();
+        foreach (var part in (options ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=');
+            if (pair.Length != 2 || !ParseNumber(pair[1], out var value)) return false;
+            o[pair[0].Trim()] = value;
+        }
+        if (marksHeld.TryGetValue(id, out var old) && old != target && old.IsAlive) old.Call("LoseMark", Self, id);
+        if (!target.Call<bool>("ReceiveMark", Self, id, seconds, steps, (int)o.GetValueOrDefault("tohit"), (int)o.GetValueOrDefault("armor"), (int)o.GetValueOrDefault("blows"), o.GetValueOrDefault("all") > 0)) return false;
+        marksHeld[id] = target;
+        return true;
+    }
+
+    /// <summary>The creature this one's mark of that id is on, or null.</summary>
+    public ObjectRef? QueryMarked(string id)
+    {
+        if (!marksHeld.TryGetValue(id ?? "", out var target)) return null;
+        if (target.IsAlive && !target.Call<bool>("IsDead") && target.Call<int>("QueryMarkLeft", Self, id) > 0) return target;
+        marksHeld.Remove(id ?? "");
+        return null;
+    }
+
+    /// <summary>The steps of this creature's mark of that id (0 for none).</summary>
+    public int QueryMarkSteps(string id) => QueryMarked(id)?.Call<int>("QueryMarkStepsBy", Self, id) ?? 0;
+
+    /// <summary>Take this creature's mark of that id off whatever it is on. Only trusted code may.</summary>
+    public bool ClearMark(string id)
+    {
+        if (!TrustedEffectCaller() || QueryMarked(id) is not { } target) return false;
+        marksHeld.Remove(id);
+        target.Call("LoseMark", Self, id);
+        return true;
+    }
+
+    /// <summary>The holder's own call, from PlaceMark.</summary>
+    public bool ReceiveMark(ObjectRef holder, string id, int seconds, int steps, int toHit, int armorEach, int blows, bool everyone)
+    {
+        if (Dead || !Self.IsAlive || holder == null || PreviousObject() != holder) return false;
+        PruneMarks();
+        marksOnMe.RemoveAll(m => m.Holder == holder && m.Id == id);
+        marksOnMe.Add(new HeldMark { Id = id, Holder = holder, Until = TimeMs() + seconds * 1000L, Steps = steps, ToHit = Clamp(toHit, -20, 20), ArmorEach = Clamp(armorEach, -20, 20), Blows = Math.Max(0, blows), Everyone = everyone });
+        return true;
+    }
+
+    /// <summary>The holder's own call: its mark of that id is gone from this creature.</summary>
+    public void LoseMark(ObjectRef holder, string id)
+    {
+        if (holder != null && PreviousObject() == holder) marksOnMe.RemoveAll(m => m.Holder == holder && m.Id == id);
+    }
+
+    /// <summary>Whole seconds left on that one's mark of that id on this creature (0 for none).</summary>
+    public int QueryMarkLeft(ObjectRef holder, string id)
+    {
+        PruneMarks();
+        var mark = marksOnMe.FirstOrDefault(m => m.Holder == holder && m.Id == id);
+        return mark == null ? 0 : (int)Math.Max(1, (mark.Until - TimeMs() + 999) / 1000);
+    }
+
+    public int QueryMarkStepsBy(ObjectRef holder, string id)
+    {
+        PruneMarks();
+        return marksOnMe.FirstOrDefault(m => m.Holder == holder && m.Id == id)?.Steps ?? 0;
+    }
+
+    /// <summary>The points the marks on this creature add to a blow of that attacker. Read-only.</summary>
+    public int QueryMarkToHit(ObjectRef attacker)
+    {
+        if (marksOnMe.Count == 0 || attacker == null || !attacker.IsAlive) return 0;
+        PruneMarks();
+        var player = attacker.Call<bool>("IsPlayerCharacter");
+        return marksOnMe.Where(m => m.Holder == attacker || (m.Everyone && player)).Sum(m => m.ToHit);
+    }
+
+    /// <summary>The attacker's own call, from its Attack, as a blow is rolled: the points, and a blow off each of its marks that lasts a number of them.</summary>
+    public int TakeMarkToHit(ObjectRef attacker)
+    {
+        if (marksOnMe.Count == 0) return 0;
+        var points = QueryMarkToHit(attacker);
+        if (PreviousObject() == attacker)
+            foreach (var mark in marksOnMe.Where(m => m.Holder == attacker && m.Blows > 0).ToList())
+                if (--mark.Blows == 0) marksOnMe.Remove(mark);
+        return points;
+    }
+
+    /// <summary>The armour the marks take off (or add): for each id the one that changes it most, so that two holders of the same mark do not add up.</summary>
+    private int MarkArmor()
+    {
+        if (marksOnMe.Count == 0) return 0;
+        PruneMarks();
+        return marksOnMe.GroupBy(m => m.Id).Sum(g => g.Select(m => m.ArmorEach * m.Steps).OrderByDescending(Math.Abs).First());
+    }
+
     // ---- Combat: skills ----
 
     /// <summary>Can this action be paid for right now?</summary>
@@ -2426,6 +2690,9 @@ public abstract class Living : Thing
         if (Dead) return "You are in no state to do that.";
         if (SkillWaitRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } waiting) return waiting;
         if (QueryBarLeft(skill.Call<string>("QueryId") ?? "") is > 0 and var barred) return $"You cannot use {skill.Call<string>("QueryTitle") ?? "that"} for {barred} more second{(barred == 1 ? "" : "s")}.";
+        if (skill.Call<double>("QueryPreparation") > 0 && QueryBarLeft("prepare") is > 0 and var unready) return $"You cannot prepare {skill.Call<string>("QueryTitle") ?? "that"} for {unready} more second{(unready == 1 ? "" : "s")}.";
+        var once = skill.Call<bool>("QueryOncePerFight");
+        if (once && FightUseRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } used) return used;
         var isSpell = skill.Call<string>("QueryKind") == "spell";
         if (isSpell && QueryMod("nospell") > 0) return "You cannot cast spells like this.";
         // Every number comes from the skill at the rank this creature holds (docs/specs/skill-ranks.md): the skill's one helper reads it.
@@ -2442,7 +2709,7 @@ public abstract class Living : Thing
             DamageFactor = skill.Call<double>("QueryDamageFactorFor", Self), DamageMultiplier = Math.Max(1, skill.Call<int>("QueryDamageMultiplier")),
             Hits = Math.Max(1, skill.Call<int>("QueryHitsFor", Self)), Skill = skill, MaxTargets = Math.Max(1, skill.Call<int>("QueryMaxTargets")),
             Element = skill.Call<string>("QueryElement") is { Length: > 0 } el ? el : skill.Call<string>("QueryBonusElement") ?? "", BonusDamage = skill.Call<int>("QueryBonusDamage"), BonusVsAmount = skill.Call<int>("QueryBonusVsAmount"), BonusTag = skill.Call<string>("QueryBonusTag") ?? "", LowShare = skill.Call<double>("QueryLowShareFor", Self), LowFactor = skill.Call<double>("QueryLowFactorFor", Self), ConsumeItem = skill.Call<string>("QueryConsumesItem") ?? "",
-            WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"),
+            WaitSeconds = skill.Call<int>("QueryWaitSeconds", skill.Call<int>("QueryRankFor", Self)), Spoilable = skill.Call<bool>("QuerySpoilable"), NoDodge = skill.Call<bool>("QueryNoDodge"), OncePerFight = once,
         };
         // The action that starts a fight may hit harder (Aimed Shot x2.5): the skill's own opener factor replaces its usual one.
         if (opening && skill.Call<double>("QueryOpenerFactorFor", Self) is > 0 and var openerFactor) { action.DamageFactor = openerFactor; action.Opener = true; }
@@ -2549,6 +2816,7 @@ public abstract class Living : Thing
         var now = TimeMs();
         reactionLockUntil = now + ReactionGap * 1000L;
         if (action.WaitSeconds > 0) skillWaits[action.Id] = now + action.WaitSeconds * 1000L;
+        if (action.OncePerFight) fightUses[action.Id] = (fightSerial, now);
         Resolve(action, target);
         return null;
     }

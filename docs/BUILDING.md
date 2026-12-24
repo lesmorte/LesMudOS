@@ -1437,6 +1437,24 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 - A trait mod `damage_while_EFFECTID = 3` adds that much to every blow while an effect of that id is on the user (`AddEffect("surge", ...)`; any effect id, a tick or a one-shot too).
 - `List<ObjectRef> gone = player.Call<List<ObjectRef>>("SlipAway")`, trusted code only: each enemy in the room rolls the sneak notice roll (`/secure/sneak`: the same chance, light and Sneak rank as a creature noticing a sneaker; a creature tagged `boss` always notices); one that does not forgets the character: both leave each other's fight lists, it is back among the creatures that have not noticed them (it may roll again every ten seconds), and the character reads "X loses sight of you." The return is the creatures that forgot. When none is left the character is sneaking and the fight is over for them. (A test fixes the dice with `/secure/sneak` `SetTestRolls("notice:99.9")`.)
 
+**Stances, marks, wards with a hold and forced targets.** All from trusted code, as for a tick; `tests/fight_hooks_test.py` has one of each.
+
+| Call or property | Meaning |
+|---|---|
+| `user.Call<bool>("EndEffectOnMove", id, line)` | ties a running effect to the place: it ends, with the line, when its bearer leaves the room by any way. Call it after each `AddEffect` of that id |
+| `creature.Call<bool>("Provoke", who, seconds)` | the creature fights `who` first for that long, whoever else is there. False for a player's character: nobody chooses a player's target |
+| `user.Call<bool>("PlaceMark", target, id, seconds, steps, "armor=-1;tohit=2;all=1;blows=1")` | a mark on one creature: `armor` for each step, `tohit` points for the one who placed it (`all=1`: for every player), ended by the holder's next blow with `blows=1`. One creature to an id: a new mark moves it. Marks of one id by two holders do not add up |
+| `QueryMarked(id)`, `QueryMarkSteps(id)`, `ClearMark(id)` | what the holder has marked, how many steps, and its end |
+| `bearer.Call<bool>("GrantWard", attacks, seconds, wording, skill, meleeOnly, hold, endLine)` | the ward of `GrantWard`, and: `skill` is told of each refusal (`OnWard(user, attacker, damage)`, with what the blow would have rolled), `meleeOnly` lets blows from a distance through, and `hold` ties the ward to an object in the room (it ends, with the line, when the two part) |
+| `target.Call<bool>("BarAction", "prepare", seconds)` | bars every action that has a Preparation; those without one are still open |
+| `player.Call<string>("SlipOut")` | `SlipAway`, and then out by a random way that is open, unseen; returns the direction, or "" |
+
+On a skill: `NoDodge = true;` (the blow cannot be dodged; it can still miss), `OncePerFight = true;` (once in a fight, and never twice within a minute), and three things to override for an attack that depends on its target: `QueryToHitAgainst(user, target)`, `QueryDamageAgainst(user, target)` and `QueryFactorAgainst(user, target)` (0 keeps the skill's own factor).
+
+`YieldsWord = true;` is for a skill whose command word means something else as well (`snuff` a torch, `value` a sword in a shop). When what follows the word is not a creature in the room, or when anything follows the word of a skill with no target, the word is left to its other meaning.
+
+**Gated exits by a phrase.** The verbs of `GatedExit(direction, path, key, verbs...)` may be phrases (`"open hatch"`, `"climb down"`); "the" is ignored, and a word that is listed only in a phrase answers to that phrase alone. A class's `GateFight` is the line of its gate for somebody in a fight.
+
 **A room's rest speed.** `room.Call<bool>("SetRestBoost", 1.5, 120)` (trusted game code: a skill, an object of `/domains`): for 120 seconds everyone who rests in that room rests 1.5 times faster again (factor above 1 and up to 5; 1 to 3600 seconds). One at a time per room: a weaker factor than the one running is refused (false), an equal one only extends it, a stronger one replaces it. The rest line ("You sit down to rest. The place is restful.") and `score` ("... times as fast (the place is restful: ...") show it. `QueryRestBoost()` and `QueryRestBoostLeft()` read it. Not saved.
 
 **Trait mods that were gaps** (each `Mods["key"] = n;` of a trait, or an effect's mods; all default to nothing).
@@ -1452,6 +1470,8 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 | `duration_pct_SKILLID` | percent longer for the effects of that skill: a skill writes `Lasting(user, 20)` for each duration it places | `/std/skill`, `QueryScaledDuration` |
 | `cost_less_SKILLID` | a fixed amount off that skill's Endurance and Focus cost (never below 1 for a cost above 0), in use, the check and the list | `/std/living` |
 | `damage_while_EFFECTID` | see above (damage while an effect is on) | `/std/living` |
+| `sure_flee` | above 0, `flee` cannot fail | `/std/adventurer` |
+| `healing_received_pct` | percent more for healing that reaches the bearer (`ScaleHealingFor`) | `/std/living` |
 
 **A trainer of ranks** inherits `/std/trainer` (and may sell and teach recipes as well). Its players get `ranks` (also `lessons` and `lesson`; `train` with nothing after it shows the same list) and `train SKILL`, and `ask TRAINER about spells` (or spell, skills, skill, lessons, lesson) is answered like `ask TRAINER about ranks`, by the trainer's own topic whose keys include `ranks`, `train` or `training` (in that order of preference), so give each trainer one; every check and the change to the character are the rank daemon's (`/secure/ranks`), and the trainer must live in a trusted tree (`/domains`, not `/wiz`).
 

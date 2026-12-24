@@ -74,6 +74,8 @@ public class Monster : Npc
 
     public bool QueryBoss() => HasTag("boss");
     public int QueryXpValue() => XpValue;
+    /// <summary>The most gold it could be carrying (0 for a creature that carries none).</summary>
+    public int QueryGoldMax() => Math.Max(0, GoldMax);
     public bool QueryNoSummons() => NoSummons;
 
     /// <summary>A creature of a generator that replaces faster than a room's reset carries no summons (the register says so, docs/BUILDING.md).</summary>
