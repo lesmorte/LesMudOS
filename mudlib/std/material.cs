@@ -23,5 +23,18 @@ public class Material : Item
         catch (MudRuntimeException) { return ""; }
     }
 
+    /// <summary>"material" and its categories in the materials table ("herb", "cloth", "ore").</summary>
+    protected override List<string> TypeGoods()
+    {
+        var kinds = new List<string> { "material" };
+        try
+        {
+            var info = LoadObject("/secure/crafting").Call<Dictionary<string, string>>("QueryMaterialInfo", QueryMaterialId());
+            if (info != null) kinds.AddRange((info.GetValueOrDefault("categories") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(c => c.Trim()));
+        }
+        catch (MudRuntimeException) { }
+        return kinds;
+    }
+
     public override string Long() => base.Long() + (QueryMaterialId() != "" ? "It is used in crafting.\n" : "");
 }

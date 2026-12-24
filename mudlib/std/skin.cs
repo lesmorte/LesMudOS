@@ -15,6 +15,9 @@ public class Skin : Material
     /// <summary>"skin" here, "blood" in /std/blood: which column of the beast table this object reads.</summary>
     protected virtual string Part => "skin";
 
+    /// <summary>"skin", "blood" or "meat", and nothing else: a tanner who deals in "wolf" would otherwise buy its meat.</summary>
+    protected override List<string> TypeGoods() => new() { Part };
+
     public override void Create()
     {
         Describe();

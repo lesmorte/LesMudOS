@@ -22,7 +22,7 @@ public class Master : MudObject, IMaster
     public override void Create() => SetHeartBeat(true); // the workshop invariant, below
 
     // The engine's daemons, then the world's own list (docs/GAMES.md, "The world configuration").
-    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/crafting", "/secure/population", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
+    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/resale", "/secure/crafting", "/secure/population", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
         .Concat(LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<List<string>>("QueryPreload") ?? new List<string>());
 
     // Save files: player bodies own /players/*, the wizard registry owns its own file. Restricted code owns none, and a character in
@@ -37,9 +37,9 @@ public class Master : MudObject, IMaster
         if (caller.Domain != "") return false;
         if (path == WizList) return IsWizList(caller);
         if (path == LostProperty || path == LegacyVault) return !caller.IsClone && caller.ProgramPath == LostProperty;
-        // The history daemons (and the register of finds, the register of room numbers, the domains' data and the publication register)
+        // The history daemons (and the register of finds, the register of room numbers, the domains' data, the shops' second-hand shelves and the publication register)
         // each own the save file of their own name.
-        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or Publish) return !caller.IsClone && caller.ProgramPath == path;
+        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or "/secure/resale" or Publish) return !caller.IsClone && caller.ProgramPath == path;
         return path.StartsWith("/players/") && IsPlayerBody(caller);
     }
 

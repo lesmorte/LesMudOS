@@ -10,6 +10,14 @@ public class Blood : Skin
 {
     protected override string Part => "blood";
 
+    /// <summary>Scarce blood passes only from player to player: no merchant buys it.</summary>
+    public override bool QueryNoMerchant()
+    {
+        if (base.QueryNoMerchant()) return true;
+        try { return LoadObject("/secure/crafting").Call<bool>("QueryScarceBlood", QueryProperty("kind") ?? ""); }
+        catch (MudRuntimeException) { return true; }
+    }
+
     protected override bool PropertyAllowed(string key, string value)
     {
         if (key != "kind" || value == "") return true;

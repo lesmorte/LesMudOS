@@ -550,6 +550,26 @@ public class ExampleShopkeeper : Shopkeeper
 }
 ```
 
+#### A merchant's trade and second-hand shelf
+
+A shopkeeper that says nothing more buys anything of value, and what it buys is gone. Give it a trade and two things change: it buys only what belongs to the trade, and what players sell it goes on a **second-hand shelf** for the next customer.
+
+```csharp
+DealsIn("weapon", "armor", "ore");                 // the kinds of goods; "*" is everything; none at all: buys nothing
+AlsoDealsIn("/domains/example/pelt");              // single files, whatever their kind
+NeverDealsIn("/domains/example/helm", "blood");    // files or kinds left out of the above
+NotMyTrade = "Orrin shakes his head. \"Steel, friend. Only steel.\"";   // said instead of the plain refusal
+PaysFactor = 0.5; ResaleFactor = 1.0;              // the defaults: pays half the value, asks the whole of it
+```
+
+**What kind a thing is** (`QueryGoodsKinds()`) follows from its type: a weapon is `weapon` and its category (`bow`, `sword`); something worn is `armor` (a shield also `shield`), or `trinket`; `/std/skin`, `/std/blood` and `/std/meat` are `skin`, `blood` and `meat`; a consumable is `food` (eaten), `drink` or `medicine` (applied); a material is `material` and each of its categories in the materials table (`herb`, `cloth`, `ore`); then `tool`, `light` and `book`. Anything else is `misc`. A file that wants another answer sets it, and that replaces the type's: `GoodsKinds.Add("potion");`.
+
+**Two flags on an item.** `NoMerchant = true` : no merchant buys it, with a trade or without; it passes only from player to player (blood the beast table marks scarce is always so). `NoResale = true` : merchants buy it and it is gone, never on a shelf; for a boss's drop, a find or a quest's reward, which each character is meant to earn. Quest items and bound items are never bought.
+
+**The shelf** (`/secure/resale`) holds save records, one shelf for each merchant's file, at most 20 entries: things alike (file, quality, properties) share an entry of up to 50; when it is full the oldest entry goes. What the merchant sells every day goes back to its stock. What a wizard sells is not kept. `browse` marks these lines `second-hand`; `buy` and `value` take a name, which the ordinary stock answers first, or `second-hand NAME`. The shelf is saved at every sale and purchase and is there after a restart; a thing that spoils, or whose file no longer loads, is dropped.
+
+A merchant that binds its own `sell` in place of the shopkeeper's has no part in this.
+
 ## Creatures
 
 ### A monster with loot
