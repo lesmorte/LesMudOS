@@ -12,6 +12,9 @@
   4. What lives there: a cell's item and creature, the maze's spawns placed in cells, a wanderer that walks only inside the maze.
   5. Problems: a maze with an unmarked one-way opening still loads and lists it; a broken grid stops its load with the reason.
   6. Lint (check 22): one fixture for each rule, a good maze with no error, and real rooms that lead into a maze.
+  7. Generated mazes: a seed gives the grid the Maze Designer page gives; a maze with no braid is perfect (every room reached, no loops); braid
+     removes about the asked share of dead ends; links and cell notes; mistakes that stop the load; the largest maze loads. Reshape: not
+     before its day, never with a player (or a dropped player's body) inside, then new passages with everything in the rooms still there.
 
 Usage (after `dotnet build`):   LESMUDOS_TEST_PORT=5097 python3 tests/maze_test.py
 """
@@ -36,7 +39,7 @@ public class MzProbe : Thing
 {
     public override void Create() { Name = "Probe"; Ids.Add("probe"); }
     public override string? Short() => "a probe";
-    public override void Init() { foreach (var v in new[] { "mload", "mcall", "mfind", "mwhere" }) AddAction(v, Do); }
+    public override void Init() { foreach (var v in new[] { "mload", "mcall", "mfind", "mwhere", "mrows" }) AddAction(v, Do); }
     private static object? Arg(string a) => int.TryParse(a, out var n) ? n : a;
     private static string Show(object? r) => r switch
     {
@@ -54,6 +57,7 @@ public class MzProbe : Thing
             {
                 case "mload": { var ob = LoadObject(w[0]); Write($"M OK {ob.Name} {ob.ProgramPath} clone={ob.IsClone}\n"); return true; }
                 case "mcall": Write("M " + Show(LoadObject(w[0]).Call(w[1], w.Skip(2).Select(Arg).ToArray())) + "\n"); return true;
+                case "mrows": Write("M " + string.Join("/", LoadObject(w[0]).Call<List<string>>("QueryRows") ?? new List<string>()) + "\n"); return true;
                 case "mfind": Write("M " + (FindObject(w[0])?.Name ?? "none") + "\n"); return true;
                 case "mwhere":
                 {
@@ -174,6 +178,90 @@ public class Broken : Maze
 }
 '''
 
+# The grids that the Maze Designer page's Generate button makes, for (rows, columns, levels, seed, braid). The page opens the way in (west of the
+# first cell) and the way out (east of the last) too, as the fixtures' links do.
+PAGE_GRIDS = {
+    "seeded": ((5, 6, 1, 2000, 0), ["12,2,14,10,12,4", "3,10,9,4,5,5", "6,10,10,13,5,5", "5,2,12,5,3,13", "3,10,9,3,10,11"]),
+    "tiers": ((4, 5, 3, 77, 60), ["14,10,40,6,12", "37,36,6,9,5", "33,3,9,32,5", "34,10,10,10,9", "", "6,42,28,6,40", "17,52,3,11,8", "50,9,6,26,12",
+                                  "18,10,9,34,9", "", "6,24,6,10,24", "3,24,5,6,12", "22,12,7,9,5", "1,3,9,18,11"]),
+}
+
+
+def generated(cls, size, extra=""):
+    rows, cols, levels, seed, braid = size
+    first, last = ("l1r1c1", f"l{levels}r{rows}c{cols}") if levels > 1 else ("r1c1", f"r{rows}c{cols}")
+    return f'''// @inherit /std/maze
+using LesMudOS.Mudlib;
+
+public class {cls} : Maze
+{{
+    protected override void Define()
+    {{
+        Name("The {cls}");
+        Generate(rows: {rows}, cols: {cols}, levels: {levels}, seed: {seed});
+        {f"Braid({braid});" if braid else ""}
+        Entrance(cell: "{first}", dir: "west", room: "/domains/mz/hall");
+        Exit(cell: "{last}", dir: "east", room: "/domains/mz/vault");
+        {extra}
+    }}
+}}
+'''
+
+
+# Mistakes in a generated maze, each with what the load says.
+BAD_PLANS = {
+    "both": ('Generate(3, 3); Level("8"); Entrance("r1c1", "west", "/domains/mz/hall");', "Level or Generate, not both"),
+    "huge": ('Generate(31, 3); Entrance("r1c1", "west", "/domains/mz/hall");', "31 by 3 is not a size"),
+    "deep": ('Generate(3, 3, 10); Entrance("l1r1c1", "west", "/domains/mz/hall");', "10 is not a number of levels"),
+    "overbraid": ('Generate(3, 3); Braid(101); Entrance("r1c1", "west", "/domains/mz/hall");', "Braid(101) is not a percentage"),
+    "underbraid": ('Generate(3, 3); Braid(-1); Entrance("r1c1", "west", "/domains/mz/hall");', "Braid(-1) is not a percentage"),
+    "drawnbraid": ('Level("8"); Braid(10); Entrance("r1c1", "west", "/domains/mz/hall");', "Braid is only for a maze made with Generate"),
+    "drawnshape": ('Level("8"); Reshape(); Entrance("r1c1", "west", "/domains/mz/hall");', "Reshape is only for a maze made with Generate"),
+    "drop": ('Generate(3, 3); Entrance("r1c1", "west", "/domains/mz/hall"); Cell("r2c2").OneWay("north");', "OneWay and Block need a drawn maze"),
+}
+
+
+def rows_of(c, maze):
+    """The maze's grid now, as QueryRows gives it."""
+    return M(c, f"mrows {maze}").split("/")
+
+
+def levels_of(rows):
+    levels = [[]]
+    for row in rows:
+        if row:
+            levels[-1].append([int(n) for n in row.split(",")])
+        else:
+            levels.append([])
+    return levels
+
+
+def survey(levels):
+    """(rooms reached from the first, passages, dead ends, unmatched openings) of a grid given as levels of rows of numbers."""
+    dirs = ((1, 4, 0, -1, 0), (2, 8, 0, 0, 1), (4, 1, 0, 1, 0), (8, 2, 0, 0, -1), (16, 32, -1, 0, 0), (32, 16, 1, 0, 0))
+    nl, nr, nc = len(levels), len(levels[0]), len(levels[0][0])
+    seen, todo, half, ends, loose = {(0, 0, 0)}, [(0, 0, 0)], 0, 0, 0
+    for l in range(nl):
+        for r in range(nr):
+            for c in range(nc):
+                inner = 0
+                for bit, back, dl, dr, dc in dirs:
+                    a_, b_, c_ = l + dl, r + dr, c + dc
+                    if levels[l][r][c] & bit and 0 <= a_ < nl and 0 <= b_ < nr and 0 <= c_ < nc:
+                        inner += 1
+                        loose += not levels[a_][b_][c_] & back
+                half += inner
+                ends += inner == 1
+    while todo:
+        l, r, c = todo.pop()
+        for bit, _back, dl, dr, dc in dirs:
+            to = (l + dl, r + dr, c + dc)
+            if levels[l][r][c] & bit and 0 <= to[0] < nl and 0 <= to[1] < nr and 0 <= to[2] < nc and to not in seen:
+                seen.add(to)
+                todo.append(to)
+    return len(seen), half // 2, ends, loose
+
+
 WIZMAZE = r'''// @inherit /std/maze
 
 public class WizMaze : Maze
@@ -215,12 +303,18 @@ def files():
     return {
         T + "probe": PROBE, T + "area": AREA, T + "knot": KNOT, T + "stack": STACK, T + "loose": LOOSE, T + "broken": BROKEN,
         T + "hall": room("MzHall", "The Maze Hall", {"out": h.TOWN_SQUARE, "east": T + "knot/r1c1", "north": T + "stack/l1r1c1",
-                                                      "south": T + "loose/r1c1"}, extra=init),
+                                                      "south": T + "loose/r1c1", "down": T + "shifting/r1c1"}, extra=init),
         T + "vault": room("MzVault", "The Vault", {"up": T + "knot/r3c2", "out": T + "hall"}),
         T + "mob/rat": beast("MzRat", "Rat"),
         T + "mob/beetle": beast("MzBeetle", "Beetle"),
         T + "mob/ferret": beast("MzFerret", "Ferret", "        SetWander(10, 10);\n"),
         T + "obj/pebble": PEBBLE,
+        **{T + name: generated(name.title(), size) for name, (size, _) in PAGE_GRIDS.items()},
+        **{T + f"braid{pc}": generated(f"Braid{pc}", (20, 20, 1, 5, pc)) for pc in (0, 50, 100)},
+        T + "vast": generated("Vast", (30, 30, 9, 3, 50)),
+        T + "shifting": generated("Shifting", (6, 6, 1, 9, 20), 'Reshape(days: 1); Cell("r1c1").Short("The way in").Item("/domains/mz/obj/pebble"); Spawn(2, "/domains/mz/mob/rat");'),
+        **{T + name: f"// @inherit /std/maze\n\npublic class Bad{name.title()} : Maze\n{{\n    protected override void Define() {{ {body} }}\n}}\n"
+           for name, (body, _) in BAD_PLANS.items()},
     }
 
 
@@ -400,7 +494,94 @@ def run(mudlib):
     check("`update` of the maze recompiles it and rebuilds its loaded rooms", text, f"Recompiled {T}knot", f"Replaced {T}knot/r1c2; moved 1 occupant(s) back in.")
     check("the people stay in their room", M(w, f"mcall {T}knot/r1c2 QueryCell"), "r1c2")
     check("which reads from the new maze", w.command("look"), "A new line for every tunnel.")
+    generated_mazes(w)
     return w
+
+
+def generated_mazes(w):
+    print("\n=== generated mazes")
+    for name, (size, grid) in PAGE_GRIDS.items():
+        check(f"the seed gives the Maze Designer's own grid ({name}: {size})", "/".join(rows_of(w, T + name)), "/".join(grid))
+        check(f"{name}: no problems", M(w, f"mcall {T}{name} QueryProblems"), "[]")
+    w.command(f"update {T}seeded")
+    check("and the same one again when it is loaded anew", "/".join(rows_of(w, T + "seeded")), "/".join(PAGE_GRIDS["seeded"][1]))
+    check("the way in was opened for it", M(w, f"mcall {T}seeded/r1c1 QueryExitPath west"), T + "hall")
+    check("and the way out", M(w, f"mcall {T}seeded/r5c6 QueryExitPath east"), T + "vault")
+    ends = {}
+    for pc in (0, 50, 100):
+        reached, passages, ends[pc], loose = survey(levels_of(rows_of(w, T + f"braid{pc}")))
+        check(f"braid {pc}: every room is reached and every opening matched", f"{reached} {loose}", "400 0")
+        if pc == 0:
+            check("with no braid the maze is perfect: one passage fewer than its rooms, so no loops", str(passages), "399")
+        else:
+            check(f"braid {pc}: there are loops", str(passages > 399), "True")
+    left = ends[50] / ends[0]
+    check(f"braid 50 removes about half the dead ends ({ends[0]} to {ends[50]})", str(0.35 <= left <= 0.65), "True")
+    check("braid 100 leaves none", str(ends[100]), "0")
+    t0 = time.time()
+    reached, _, _, loose = survey(levels_of(rows_of(w, T + "vast")))
+    check(f"the largest maze there may be loads, and is whole ({time.time() - t0:.1f} s)", f"{reached} {loose}", "8100 0")
+    for name, (_, why) in BAD_PLANS.items():
+        check(f"a mistake stops the load: {name}", M(w, f"mload {T}{name}"), "ERR", why)
+
+    print("\n=== a maze that reshapes")
+    S = T + "shifting"
+    before = rows_of(w, S)
+    check("a new shape is not due on its own day", M(w, f"mcall {S} TryReshape"), "not due")
+    w.command(f"goto {S}/r4c4")
+    w.command(f"clone {T}obj/pebble")
+    w.command("drop pebble")
+    ann = h.Client("mzann")
+    ann.read_until("> ")
+    ann.command("west")  # out of the knot, where she quit
+    check("a player comes back to the hall", ann.command("west"), "The Maze Hall")
+    ann.command("down")
+    first = next(d for d, bit in (("north", 1), ("east", 2), ("south", 4)) if int(before[0].split(",")[0]) & bit)
+    ann.command(first)
+    ann.command({"north": "south", "east": "west", "south": "north"}[first])
+    check("in the dark she knows the way she has used", ways_in_dark(ann), first)
+    time.sleep(1.0)
+    rats = M(w, f"mcall {S} QuerySpawned")
+    check("the maze's creatures are in it", str(rats.count("mob/rat@")), "2")
+    w.command(f"goto {T}hall")  # the wizard would count as a player inside
+    check("the calendar moved a day for the test", M(w, f"mcall {S} SetTestDays 1"), "True")
+    check("a new shape is due, but a player is inside", M(w, f"mcall {S} TryReshape"), "occupied")
+    check("nothing has changed", str(rows_of(w, S) == before), "True")
+    ann.sock.close()
+    time.sleep(1.0)
+    check("nor does it with only the body of a dropped player inside", M(w, f"mcall {S} TryReshape"), "occupied")
+    ann = h.Client("mzann")
+    ann.read_until("> ")
+    check("the player comes back to the body and walks out", ann.command("west"), "The Maze Hall")
+    check("the maze is empty: it takes its new shape", M(w, f"mcall {S} TryReshape"), "reshaped")
+    after = rows_of(w, S)
+    check("which is another one", str(after != before), "True")
+    reached, _, _, loose = survey(levels_of(after))
+    check("every room of it is reached, every opening matched", f"{reached} {loose}", "36 0")
+    check("once a day only", M(w, f"mcall {S} TryReshape"), "not due")
+    want = expected_exits(levels_of(after)[0], S, {("r1c1", "west"): T + "hall", ("r6c6", "east"): T + "vault"})
+    bad = []
+    for cid in ("r1c1", "r4c4"):  # both were loaded before
+        for d in ("north", "east", "south", "west"):
+            got = M(w, f"mcall {S}/{cid} QueryExitPath {d}")
+            if got != want[cid].get(d, "null"):
+                bad.append(f"{cid} {d}: {got}")
+    check("rooms that were loaded have the new openings", "; ".join(bad) or "all right", "all right")
+    check("and the short text of their new shape", M(w, f"mcall {S}/r4c4 Short"),
+          M(w, f"mcall {S} QueryCellShort r4c4"))
+    check("the creatures are where they were", M(w, f"mcall {S} QuerySpawned"), rats)
+    check("the way in, from the hall", ann.command("down"), "way in")
+    check("the ways she knew are forgotten: only the way she came by", ways_in_dark(ann), "west", absent=(first,))
+    check("what was dropped in a room still lies there", M(w, f"mwhere {S} {T}obj/pebble"), "r4c4")
+    M(w, f"mcall {S} SetTestDays 0")
+    ann.send("quit")
+    ann.read_until("Goodbye")
+
+
+def ways_in_dark(c):
+    """The exits a dark room admits to, in alphabetical order."""
+    text = c.command("look")
+    return " ".join(d for d in ("east", "north", "south", "west") if re.search(rf"\b{d}\b", text))
 
 
 LINT_STD = {
@@ -439,6 +620,7 @@ def step_lint():
             "cellar": {"up": "/domains/lm/good/r2c2"},
             "gate": {"in": "/domains/lm/good/r1c2"},
             "noback": {"out": "/domains/lm/porch"},
+            "lobby": {"in": "/domains/lm/grown/l1r1c1"},
             "ghostgate": {"in": "/domains/lm/good/r9c9"},
         }
         for name, exits in rooms.items():
@@ -470,6 +652,17 @@ def step_lint():
             "stray": 'Level("8"); Entrance("r1c1", "west", "/domains/lm/porch");',
             "spawny": 'Level("8"); Entrance("r1c1", "west", "/domains/lm/porch"); Spawn(1, "/domains/lm/ghost"); Cell("r1c1").Item("/domains/lm/nothing");',
             "standing": 'Level("8"); Entrance("r1c1", "west", "/domains/lm/porch"); Wanderer("/domains/lm/still");',
+            "grown": '''Generate(rows: 3, cols: 4, levels: 2, seed: 7); Braid(30); Reshape(days: 2);
+        Entrance(cell: "l1r1c1", dir: "west", room: "/domains/lm/lobby");
+        Cell("l2r3c4").Short("The far end").Item("/domains/lm/mob");''',
+            "grownin": 'Generate(3, 3); Entrance("r1c1", "east", "/domains/lm/porch");',
+            "grownno": 'Generate(3, 3);',
+            "growncell": 'Generate(3, 3); Entrance("r1c1", "west", "/domains/lm/porch"); Cell("r4c1").Short("Out");',
+            "grownbig": 'Generate(3, 31, 10); Braid(200); Reshape(0); Entrance("r1c1", "west", "/domains/lm/porch");',
+            "growndrop": 'Generate(3, 3); Entrance("r1c1", "west", "/domains/lm/porch"); Cell("r2c2").Block("north", "No.");',
+            "grownboth": 'Generate(3, 3); Level("8"); Entrance("r1c1", "west", "/domains/lm/porch");',
+            "grownodd": 'Generate(3, Size); Entrance("r1c1", "west", "/domains/lm/porch");',
+            "drawnbraid": 'Level("8"); Braid(20); Entrance("r1c1", "west", "/domains/lm/porch");',
             "badcell": 'Level("8,0"); Entrance("r1c1", "west", "/domains/lm/porch"); Cell("r1c2").Short("Rock"); Cell("r1c1").Block("south", "No.");',
         }
         for name, body in mazes.items():
@@ -498,6 +691,16 @@ def step_lint():
         check("lint: spawn and item paths that do not exist", lines("spawny"), "spawn or item /domains/lm/ghost does not exist", "spawn or item /domains/lm/nothing does not exist")
         check("lint: a wanderer that does not wander", lines("standing"), "WARN", "does not call SetWander")
         check("lint: a Cell on solid rock", lines("badcell"), "ERROR", 'Cell("r1c2") is not a cell')
+        check("lint: a good generated maze draws no error and no warning", lines("grown"), absent=("ERROR", "WARN"))
+        check("lint: nor does the real room that leads into it", lines("lobby"), absent=("does not exist", "no exit back"))
+        check("lint: a generated maze's entrance on an inner side", lines("grownin"), "ERROR", "east leads to r1c2, not out of the maze")
+        check("lint: a generated maze with no entrance", lines("grownno"), "ERROR", "no Entrance")
+        check("lint: a cell outside a generated maze", lines("growncell"), "ERROR", 'Cell("r4c1") is not a cell')
+        check("lint: sizes, levels, braid and days out of range", lines("grownbig"), "3 by 31 is not a size", "10 is not a number of levels", "Braid(200)", "Reshape(0)")
+        check("lint: a Block in a generated maze", lines("growndrop"), "ERROR", "OneWay and Block need a drawn maze")
+        check("lint: Level and Generate together", lines("grownboth"), "ERROR", "Level or Generate, not both")
+        check("lint: a size that is not a plain number", lines("grownodd"), "ERROR", "Generate: cols is not a plain whole number")
+        check("lint: Braid in a drawn maze", lines("drawnbraid"), "ERROR", "Braid is only for a maze made with Generate")
         check("lint: the engine's own mudlib draws no error", subprocess.run([sys.executable, os.path.join(h.ROOT, "tests", "lint_area.py")], capture_output=True, text=True).stdout, "0 error(s)")
     finally:
         shutil.rmtree(work, ignore_errors=True)
