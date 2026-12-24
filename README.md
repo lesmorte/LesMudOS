@@ -201,7 +201,7 @@ python3 tests/comm_test.py             say, tell, shout, channels;  who_test.py 
 python3 tests/ansi_test.py             colour and command highlighting
 python3 tests/control_test.py          the control rule and saving throws;  effects_test.py  binding effects
 python3 tests/picker_test.py           the picker: numbered lists for shops and trainers, confirmation, client data, trust
-python3 tests/maze_test.py             mazes: rooms made from a maze file's grid, with no file of their own, and the lint's maze checks
+python3 tests/maze_test.py             mazes: rooms made from a maze file's grid, drawn or generated, with no file of their own, and the lint's maze checks
 python3 tests/reaction_test.py         reactions: skills used off the combat clock, their wait and the shared lock, creatures' reactions, the lint's check
 python3 tests/world_levels_test.py     a world's own experience table, the one rescale by version, and the next_half level-up heal
 ```
