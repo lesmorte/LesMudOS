@@ -1152,7 +1152,7 @@ public class Warren : Maze
 
 | Member | What |
 |---|---|
-| `Level(rows...)` | One level; call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
+| `Level(rows...)` | One level (or `Generate`: "A generated maze" below); call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
 | `Entrance(cell, dir, room)`, `Exit(...)` | A link to a real room, which must have its way back to the cell. |
 | `Shape(kind, short, longs...)` | `deadend`, `corridor`, `bend`, `junction`, `cross`; `+up`, `+down` for the stair sentence. |
 | `Detail`, `Smell`, `Sound`, `Light(n)`, `Dark()` | For every room of the maze. Never `Safe` as a whole. |
@@ -1161,6 +1161,35 @@ public class Warren : Maze
 | `Wanderer(path, range: Self)` | Placed and kept as `Spawn`'s. It walks the maze if its own file calls `SetWander` and leaves `WanderRange` empty: its range is then the rooms of the directory it stands in, which is the maze. A generator can use a maze's rooms too (`DefineRange("warren", "/domains/x/warren/*")` in the area). |
 
 The rooms take their area from the maze file's directory (`/domains/x/area.cs`). `update /domains/x/warren` recompiles the maze and rebuilds every room of it that is loaded, with the people in them; `update` of one room rebuilds that room. A mistake in the grid itself (rows of different lengths, levels of different sizes, a number above 63, a `Cell` or a link on a cell that is not there) stops the maze from loading, and none of its rooms can be made: the error says why. Anything else (an opening with no way back, a cell nobody can reach) does not stop it; `QueryProblems()` on the maze lists it, and the lint (check 22) reports it as an error: every opening matched, every cell reachable from an entrance and an entrance reachable from every cell (a warning past a `OneWay`), the links' rooms exist and lead back, no file in the maze's directory, the spawn and item paths exist, and a wanderer that does not call `SetWander`. The lint also counts a maze's rooms as rooms that exist, so a real room may lead into one. `tests/maze_test.py` has small fixture mazes that use every part.
+
+### A generated maze
+
+A maze can be made for you in place of being drawn: `Generate` instead of `Level`.
+
+```csharp
+protected override void Define()
+{
+    Name("The Drifts");
+    Generate(rows: 8, cols: 10, levels: 1, seed: 2000);
+    Braid(30);                                // about 30 in every 100 dead ends are opened into loops
+    Reshape(days: 1);                         // new passages every day, while nobody is inside
+    Entrance(cell: "r1c1", dir: "west", room: "/domains/x/gate");
+    Exit(cell: "r8c10", dir: "east", room: "/domains/x/den");
+    Cell("r5c5").Short("A wide place").Item("/domains/x/obj/bone");
+    // Shape, Detail, Spawn, Wanderer and the rest as for a drawn maze
+}
+```
+
+| Member | What |
+|---|---|
+| `Generate(rows, cols, levels, seed)` | A grid of that size, at most 30 by 30 and 9 levels (`levels` and `seed` are 1 if left out). The same seed makes the same maze in every run. Every cell is a room, and there is exactly one way between any two. |
+| `Braid(percent)` | The share of the dead ends that are joined to a neighbour, which makes loops: 0 (the default) none, 100 all of them. |
+| `Reshape(days)` | New passages every so many real days (1 if left out), counted from midnight UTC. |
+
+- **Links and cells.** Every cell exists and is joined to every other whatever the seed, so `Entrance`, `Exit` and `Cell(...)` may name any cell of the grid. A link must be on the edge, and its opening is made for it. A cell's own `Long` should not say where the passages go. `OneWay` and `Block` are refused, because the opening they name may not be there.
+- **Reshaping** never happens with a player inside, nor with the body of one whose connection dropped: the maze looks every minute, and takes its new shape once it is empty. The rooms are not rebuilt. What lies in them, and the creatures, stay where they are; only the openings and the text that goes with the shape change. The shape is worked out from the seed and the date, so nothing is saved and a restart does not change it; a character who quit inside comes back to the same cell, whose passages may be new.
+- **Seeing it.** `QueryRows()` on the maze gives the present grid in the numbers of `Level`, which can be pasted into a `Level` to keep it. `TryReshape()` takes the new shape at once if one is due and the maze is empty.
+- **Lint** (check 22) reads `Generate`, `Braid` and `Reshape` as plain whole numbers, and checks the links, cells and spawns as for a drawn maze.
 
 ## What people know
 

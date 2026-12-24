@@ -32,6 +32,10 @@
 ///         }
 ///     }
 ///
+/// A maze may be generated in place of being drawn: Generate(rows, cols, levels, seed) instead of Level, with Braid to open some dead ends
+/// into loops and Reshape to give it new passages every so many days while nobody is in it. Every cell of a generated maze is a room and
+/// every room can be reached from every other, whatever the seed, so its links and its Cell(...) notes hold for every shape it takes.
+///
 /// A maze is dark unless it says otherwise (Light), and never Safe (a cell may be). It takes its area from the directory its file is in.
 /// The grid is checked when the file loads: rows of one length, levels of one size, numbers from 0 to 63, cells and directions that
 /// exist (a mistake there stops the load, and no room of the maze can be made). The rest (openings that do not match, cells that cannot
@@ -70,6 +74,14 @@ public abstract class Maze : MudObject
     private readonly List<string> problems = new();
     private bool armed;
     private int resets;
+    private sealed class Plan { public int Rows, Cols, Levels, Seed; }
+    private Plan? plan;                // set by Generate
+    private int? braid;                // set by Braid, a percentage
+    private int reshapeDays;           // set by Reshape; 0 is never
+    private long period;               // which stretch of reshapeDays days the present shape belongs to
+    private long testDays;             // the clock's shift, for tests
+    /// <summary>Seconds between two looks at whether a new shape is due (and the maze empty).</summary>
+    private const int ReshapeCheckSeconds = 60;
 
     /// <summary>Write the maze here: its grid, its links, how its rooms read and what lives in it.</summary>
     protected abstract void Define();
@@ -78,10 +90,16 @@ public abstract class Maze : MudObject
     {
         if (Self.IsClone) return;
         Define();
-        var errors = Structure();
+        var errors = PlanErrors();
+        if (errors.Count == 0)
+        {
+            if (plan != null) { period = PeriodNow(); Carve(); }
+            errors = Structure();
+        }
         if (errors.Count > 0)
             throw new MudRuntimeException($"{Self.Name}: " + string.Join("; ", errors.Take(5)) + (errors.Count > 5 ? $" (and {errors.Count - 5} more)" : ""));
         problems.AddRange(Openings());
+        if (reshapeDays > 0) CallOut(ReshapeWatch, ReshapeCheckSeconds);
     }
 
     // ---- The builder's members ----
@@ -104,6 +122,34 @@ public abstract class Maze : MudObject
             level.Add(row);
         }
         levels.Add(level);
+    }
+
+    /// <summary>
+    /// A generated maze, in place of Level: a grid of this size with passages cut by a random walk from seed, the same maze for the same
+    /// seed in every run of the driver. Any two rooms have exactly one way between them (Braid adds others), and no cell is solid rock.
+    /// The openings of its Entrances and Exits are made for it. OneWay and Block are refused: they name an opening that may not be there.
+    /// </summary>
+    protected void Generate(int rows, int cols, int levels = 1, int seed = 1)
+    {
+        if (plan != null) rowErrors.Add("Generate is called twice");
+        plan = new Plan { Rows = rows, Cols = cols, Levels = levels, Seed = seed };
+    }
+
+    /// <summary>
+    /// Opens dead ends of a generated maze into loops: each dead end that is still one when its turn comes has this chance, in per cent, of
+    /// being joined to a neighbour (to another dead end if there is one beside it, which then ends both). 0 is none, 100 leaves none.
+    /// </summary>
+    protected void Braid(int percent) => braid = percent;
+
+    /// <summary>
+    /// A generated maze takes new passages every so many real days (from midnight UTC), but only while no player is in it: if someone is,
+    /// it waits until they have gone. The rooms stay, with all that is in them; only their openings and what the shape says change. The
+    /// shape depends on the seed and the date alone, so it is the same after a restart.
+    /// </summary>
+    protected void Reshape(int days = 1)
+    {
+        if (days < 1) rowErrors.Add($"Reshape({days}): the days are at least 1");
+        reshapeDays = Math.Max(1, days);
     }
 
     /// <summary>A way into the maze from a real room: the opening dir of the cell leads to room, and room must have its way back to the cell.</summary>
@@ -204,6 +250,149 @@ public abstract class Maze : MudObject
 
     private bool Inside(int l, int r, int c) => l >= 0 && l < levels.Count && r >= 0 && r < rows && c >= 0 && c < cols;
 
+    // ---- Generated mazes ----
+
+    /// <summary>Mistakes in Generate, Braid and Reshape, which stop the maze from loading.</summary>
+    private List<string> PlanErrors()
+    {
+        var errors = new List<string>();
+        if (plan == null)
+        {
+            if (braid != null) errors.Add("Braid is only for a maze made with Generate");
+            if (reshapeDays > 0) errors.Add("Reshape is only for a maze made with Generate");
+            return errors;
+        }
+        errors.AddRange(rowErrors);
+        if (levels.Count > 0) errors.Add("a maze has Level or Generate, not both");
+        if (plan.Rows < 1 || plan.Rows > MaxRows || plan.Cols < 1 || plan.Cols > MaxCols) errors.Add($"Generate: {plan.Rows} by {plan.Cols} is not a size from 1 by 1 to {MaxRows} by {MaxCols}");
+        if (plan.Levels < 1 || plan.Levels > MaxLevels) errors.Add($"Generate: {plan.Levels} is not a number of levels from 1 to {MaxLevels}");
+        if (braid is < 0 or > 100) errors.Add($"Braid({braid}) is not a percentage from 0 to 100");
+        foreach (var (id, cell) in cellNotes)
+            if (cell.OneWays.Count + cell.Blocks.Count > 0) errors.Add($"Cell(\"{id}\"): OneWay and Block need a drawn maze (a generated one may have no such opening)");
+        return errors;
+    }
+
+    /// <summary>The stretch of days we are in, counted from 1970; always 0 for a maze that keeps its shape.</summary>
+    private long PeriodNow() => reshapeDays == 0 ? 0 : (Time() / 86400 + testDays) / reshapeDays;
+
+    /// <summary>The number the present shape is made from: the maze's own seed, or for a maze that reshapes one worked out from it and the date.</summary>
+    private int ShapeSeed() => plan == null ? 0 : reshapeDays == 0 ? plan.Seed : (int)(Hash($"{Self.Name}|{plan.Seed}|{period}") & 0x7fffffff);
+
+    /// <summary>
+    /// Cuts the passages of a generated maze into levels: a random walk that turns back when it is stuck, mostly along a level and now and
+    /// then by a stair, then the braid. It goes step by step as the Maze Designer page's Generate does (the same random numbers, asked for in
+    /// the same order), so that a seed gives the same maze in both; tests/maze_test.py holds two grids that the page made.
+    /// </summary>
+    private void Carve()
+    {
+        var (nl, nr, nc) = (plan!.Levels, plan.Rows, plan.Cols);
+        levels.Clear();
+        for (var l = 0; l < nl; l++) levels.Add(Enumerable.Range(0, nr).Select(_ => new List<int>(new int[nc])).ToList());
+        rows = nr;
+        cols = nc;
+        var state = (uint)ShapeSeed();
+        if (state == 0) state = 1;
+
+        double Next() // mulberry32: from 0 up to 1
+        {
+            state += 0x6D2B79F5u;
+            var t = (state ^ (state >> 15)) * (1u | state);
+            t = (t + (t ^ (t >> 7)) * (61u | t)) ^ t;
+            return (t ^ (t >> 14)) / 4294967296.0;
+        }
+        void Join(int l, int r, int c, int bit)
+        {
+            var (dl, dr, dc) = Step(bit);
+            levels[l][r][c] |= bit;
+            levels[l + dl][r + dr][c + dc] |= Back(bit);
+        }
+
+        // A cell with no opening yet has not been visited (the first one is on the path from the start, and gets its opening at once).
+        var path = new Stack<(int l, int r, int c)>();
+        path.Push((0, 0, 0));
+        while (path.Count > 0)
+        {
+            var (l, r, c) = path.Peek();
+            var flat = new List<int>();
+            var stairs = new List<int>();
+            foreach (var bit in Bits)
+            {
+                var (dl, dr, dc) = Step(bit);
+                if (!Inside(l + dl, r + dr, c + dc) || levels[l + dl][r + dr][c + dc] != 0) continue;
+                (dl == 0 ? flat : stairs).Add(bit);
+            }
+            if (flat.Count + stairs.Count == 0) { path.Pop(); continue; }
+            var pool = flat.Count > 0 && (stairs.Count == 0 || Next() > 0.12) ? flat : stairs;
+            var way = pool[(int)(Next() * pool.Count)];
+            Join(l, r, c, way);
+            var (wl, wr, wc) = Step(way);
+            path.Push((l + wl, r + wr, c + wc));
+        }
+
+        if (braid > 0)
+            for (var l = 0; l < nl; l++)
+            for (var r = 0; r < nr; r++)
+            for (var c = 0; c < nc; c++)
+            {
+                if (!SingleWay(At(l, r, c)) || Next() * 100 >= braid) continue;
+                var closed = new List<int>();
+                foreach (var bit in new[] { North, East, South, West })
+                {
+                    var (_, dr, dc) = Step(bit);
+                    if ((At(l, r, c) & bit) == 0 && Inside(l, r + dr, c + dc)) closed.Add(bit);
+                }
+                if (closed.Count == 0) continue;
+                var ends = closed.Where(bit => { var (_, dr, dc) = Step(bit); return SingleWay(At(l, r + dr, c + dc)); }).ToList();
+                var from = ends.Count > 0 ? ends : closed;
+                Join(l, r, c, from[(int)(Next() * from.Count)]);
+            }
+
+        // The ways in and out. A link that does not lead out of the grid is left alone: Openings reports it.
+        foreach (var link in links)
+        {
+            var bit = Bit(link.Dir);
+            var (dl, dr, dc) = Step(bit);
+            if (bit != 0 && Parse(link.Cell, out var l, out var r, out var c) && !Inside(l + dl, r + dr, c + dc)) levels[l][r][c] |= bit;
+        }
+    }
+
+    /// <summary>Exactly one opening, stairs counted.</summary>
+    private static bool SingleWay(int n) => n != 0 && (n & (n - 1)) == 0;
+
+    private void ReshapeWatch()
+    {
+        try { TryReshape(); }
+        finally { CallOut(ReshapeWatch, ReshapeCheckSeconds); }
+    }
+
+    /// <summary>
+    /// Takes the shape of the present date if it is due and nobody is in the maze: "reshaped", "occupied" (a new shape is due, but a player,
+    /// or the body of one whose connection dropped, is inside), or "not due". The maze looks by itself every minute; asking does no harm.
+    /// </summary>
+    public string TryReshape()
+    {
+        if (Self.IsClone || plan == null || reshapeDays == 0 || PeriodNow() == period) return "not due";
+        var inside = Self.Name + "/";
+        var players = Users().Concat(LoadObject("/secure/linkdead").Call<List<ObjectRef>>("All") ?? new List<ObjectRef>()).ToList();
+        if (players.Any(p => Environment(p) is { } room && room.Name.StartsWith(inside, StringComparison.Ordinal))) return "occupied";
+        period = PeriodNow();
+        Carve();
+        foreach (var path in QueryVirtualRooms())
+            if (FindObject(path) is { IsClone: false } room) room.Call("TakeShape");
+        foreach (var p in players) p.Call("ForgetWays", inside); // what they learned in the dark is no longer so
+        return "reshaped";
+    }
+
+    /// <summary>For tests (a level-10 wizard's tool): moves the maze's calendar forward by this many days (0 to 1000).</summary>
+    public bool SetTestDays(int days)
+    {
+        var who = ThisPlayer();
+        var caller = PreviousObject();
+        if (Self.IsClone || caller == null || caller.Domain != "" || who == null || who.Call<int>("QueryWizLevel") < 10 || days < 0 || days > 1000) return false;
+        testDays = days;
+        return true;
+    }
+
     /// <summary>Mistakes that stop the maze from loading: the shape of the grid, its numbers, and names of cells and directions that do not exist.</summary>
     private List<string> Structure()
     {
@@ -250,7 +439,7 @@ public abstract class Maze : MudObject
             Parse(link.Cell, out var l, out var r, out var c);
             var bit = Bit(link.Dir);
             var (dl, dr, dc) = Step(bit);
-            if ((At(l, r, c) & bit) == 0) found.Add($"{(link.IsExit ? "Exit" : "Entrance")} at {link.Cell}: the cell has no opening {link.Dir}");
+            if ((At(l, r, c) & bit) == 0 && plan == null) found.Add($"{(link.IsExit ? "Exit" : "Entrance")} at {link.Cell}: the cell has no opening {link.Dir}");
             else if (Inside(l + dl, r + dr, c + dc)) found.Add($"{(link.IsExit ? "Exit" : "Entrance")} at {link.Cell}: {link.Dir} leads to {IdOf(l + dl, r + dr, c + dc)}, not out of the maze");
         }
         for (var l = 0; l < levels.Count; l++)
@@ -378,6 +567,24 @@ public abstract class Maze : MudObject
     public List<string> QueryVirtualRooms() => QueryCells().Select(id => Self.Name + "/" + id).ToList();
 
     public int QueryNumber(string id) => Parse(id ?? "", out var l, out var r, out var c) ? At(l, r, c) : 0;
+
+    /// <summary>
+    /// The grid as it is now, in the numbers of Level: one string a row, levels parted by an empty string. Pasted into a Level, or into the
+    /// Maze Designer, it is this maze as a drawn one. For a generated maze it is the only place the shape can be read.
+    /// </summary>
+    public List<string> QueryRows()
+    {
+        var list = new List<string>();
+        foreach (var level in levels)
+        {
+            if (list.Count > 0) list.Add("");
+            list.AddRange(level.Select(row => string.Join(",", row)));
+        }
+        return list;
+    }
+
+    /// <summary>The number a generated maze's present shape was made from (Generate with this seed and no Reshape makes the same grid); 0 for a drawn maze.</summary>
+    public int QueryShapeSeed() => ShapeSeed();
 
     public string QueryShape(string id) => HasCell(id) ? ShapeOf(QueryNumber(id)) : "";
 
