@@ -2273,6 +2273,14 @@ public abstract class Adventurer : QuestJournal
         if (!list.Contains(direction) && list.Count < 16) list.Add(direction);
     }
 
+    /// <summary>A maze that has changed its passages (Reshape) makes the character forget the ways they used in its rooms. Only that maze may.</summary>
+    public void ForgetWays(string under)
+    {
+        var caller = PreviousObject();
+        if (caller == null || !TrustedCaller(caller) || under != caller.Name + "/") return;
+        foreach (var name in usedWays.Keys.Where(n => n.StartsWith(under, StringComparison.Ordinal)).ToList()) usedWays.Remove(name);
+    }
+
     /// <summary>The exits the character has used from this room since they logged in.</summary>
     public List<string> QueryUsedWays(string roomName) => usedWays.TryGetValue(roomName ?? "", out var list) ? new List<string>(list) : new List<string>();
 
