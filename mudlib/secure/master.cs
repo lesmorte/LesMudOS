@@ -100,6 +100,9 @@ public class Master : MudObject, IMaster
             case "get-dir":
                 return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsLoreDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
             case "read-file": return IsPlayerBody(caller) || IsPublisher(caller);
+            // The mudlib's type names (the MudlibTypeNames efun): the publication register only, leaving out the wizards' homes and the
+            // one destination it checks, or nothing.
+            case "type-names": return IsPublisher(caller) && (arg == "" || arg == "/wiz" || UnderDomains(arg));
             case "write-file":
             case "make-dir":
             case "remove-file":
