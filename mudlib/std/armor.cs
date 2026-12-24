@@ -31,6 +31,9 @@ public class Armor : Item
 
     public override string QuerySlot() => Slot;
 
+    /// <summary>"trinket" for a trinket; anything else worn is "armor", and a shield "shield" too.</summary>
+    protected override List<string> TypeGoods() => Slot == "trinket" ? new() { "trinket" } : Slot == "shield" ? new() { "armor", "shield" } : new() { "armor" };
+
     // WornBy and NotWornBy (callings that may or may not wear this piece) are fields of Item.
 
     public int QueryArmorValue() => ArmorValue;

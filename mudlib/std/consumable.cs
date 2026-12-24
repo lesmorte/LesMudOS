@@ -15,6 +15,9 @@ public class Consumable : Item
 
     public string QueryUseVerb() => UseVerb;
 
+    /// <summary>"food", "drink" or, for what is applied, "medicine". A potion is a drink unless its file says GoodsKinds.Add("potion").</summary>
+    protected override List<string> TypeGoods() => new() { UseVerb switch { "eat" => "food", "apply" => "medicine", _ => "drink" } };
+
     public double QueryRecovery() => Recovery;
 
     /// <summary>Called by the eat and drink commands. Heals the user and uses up one item (of a stack, if it is stackable).</summary>

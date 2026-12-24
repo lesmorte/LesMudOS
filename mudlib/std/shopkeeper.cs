@@ -7,6 +7,10 @@
 /// made and again at each reset of its room. A stock entry may have a quality; its price is the listed price times the
 /// quality's multiplier (/std/item). Stackable stock can be bought by the number ("buy 5 skins") and arrives as one stack.
 /// A stock path may be a save record with properties, for generic items whose kind is a property: AddStock("/std/skin?p.kind=rabbit", 4).
+///
+/// A merchant with a trade (DealsIn) buys only what belongs to it, and puts what players sell it on a second-hand shelf for the
+/// next customer (/secure/resale; docs/BUILDING.md, "A merchant's trade and second-hand shelf"). A shopkeeper that never calls
+/// DealsIn buys anything of value and keeps nothing.
 /// </summary>
 public class Shopkeeper : Npc
 {
@@ -57,6 +61,182 @@ public class Shopkeeper : Npc
         }
     }
 
+    // ---- The trade and the second-hand shelf ----
+
+    /// <summary>One entry of the second-hand shelf: the record /secure/resale holds, how many there are, and a sample to answer to names.</summary>
+    private sealed class Used
+    {
+        public int Id;
+        public string Record = "";
+        public int Count;
+        public ObjectRef Sample = null!;
+    }
+
+    private const string ResaleDaemon = "/secure/resale";
+
+    private HashSet<string>? trade;                        // null: buys anything, keeps nothing
+    private readonly HashSet<string> alsoDeals = new();    // single files, whatever their kind
+    private readonly HashSet<string> neverDeals = new();
+    private readonly List<Used> shelf = new();
+    private int shelfVersion = -1;
+    private int lastUsedId;
+
+    /// <summary>What the merchant pays, as a share of an item's value. Kept to 0 to 1.</summary>
+    protected double PaysFactor = 0.5;
+    /// <summary>What a second-hand thing costs, as a share of its value. Never less than the merchant would pay the same customer for it.</summary>
+    protected double ResaleFactor = 1.0;
+    /// <summary>What the merchant says of a thing outside the trade. Empty: a plain line naming the trade.</summary>
+    protected string NotMyTrade = "";
+
+    /// <summary>
+    /// The kinds of goods this merchant buys and sells on second-hand (Item.QueryGoodsKinds: "weapon", "armor", "food", "herb" ...;
+    /// "*" is everything). With no kinds at all the merchant buys nothing but what AlsoDealsIn names.
+    /// </summary>
+    protected void DealsIn(params string[] kinds)
+    {
+        trade ??= new HashSet<string>();
+        foreach (var kind in kinds) trade.Add(kind);
+    }
+
+    /// <summary>Deal in these single files too, whatever kind they are.</summary>
+    protected void AlsoDealsIn(params string[] paths)
+    {
+        trade ??= new HashSet<string>();
+        foreach (var path in paths) alsoDeals.Add(path);
+    }
+
+    /// <summary>Never deal in these files or kinds, even where DealsIn would take them.</summary>
+    protected void NeverDealsIn(params string[] pathsOrKinds)
+    {
+        foreach (var name in pathsOrKinds) neverDeals.Add(name);
+    }
+
+    public bool IsShopkeeper() => true;
+
+    /// <summary>The kinds dealt in, or null for a shopkeeper with no trade set (it buys anything).</summary>
+    public List<string>? QueryDealsIn() => trade?.OrderBy(k => k, StringComparer.Ordinal).ToList();
+
+    /// <summary>Would this merchant deal in the thing at all, its worth aside?</summary>
+    public bool QueryDealsWith(ObjectRef item)
+    {
+        if (item == null || !item.IsAlive || item.Call<bool>("QueryNoMerchant")) return false;
+        if (trade == null) return true;
+        var kinds = item.Call<List<string>>("QueryGoodsKinds") ?? new List<string> { "misc" };
+        if (neverDeals.Contains(item.ProgramPath) || kinds.Any(neverDeals.Contains)) return false;
+        return alsoDeals.Contains(item.ProgramPath) || trade.Contains("*") || kinds.Any(trade.Contains);
+    }
+
+    private void RefuseTrade() => Write((NotMyTrade != "" ? NotMyTrade : $"{Name} shakes a head. \"I do not deal in that.\"") + "\n");
+
+    // A merchant made in a workshop has no shelf, and no sandbox code ever looks at a real one.
+    private bool KeepsShelf() => trade != null && Self.Domain == "" && RestrictedCaller() == null;
+
+    /// <summary>Is this the same as something on sale here every day? Then it goes back among the ordinary stock, not on the shelf.</summary>
+    private bool InStock(ObjectRef item) => stock.Any(s => s.Sample is { IsAlive: true } sample && sample.ProgramPath == item.ProgramPath && Single(sample) == Single(item));
+
+    /// <summary>May a thing bought from this seller go on the shelf? Not what a wizard sells, nor what its file keeps off shelves.</summary>
+    private bool MayShelve(ObjectRef item, ObjectRef seller)
+        => KeepsShelf() && item.Domain == "" && seller.Call<int>("QueryWizLevel") < 1 && !item.Call<bool>("QueryNoResale") && !InStock(item);
+
+    /// <summary>The save record of n of an item, for the shelf.</summary>
+    private static string RecordOf(ObjectRef item, int n)
+    {
+        var parts = (item.Call<string>("QueryState") ?? "").Split('&', StringSplitOptions.RemoveEmptyEntries).Where(p => !p.StartsWith("n=")).ToList();
+        if (n != 1) parts.Add("n=" + n);
+        return parts.Count == 0 ? item.ProgramPath : item.ProgramPath + "?" + string.Join("&", parts);
+    }
+
+    private static int CountOf(string record, out string one)
+    {
+        var mark = record.IndexOf('?');
+        one = record;
+        if (mark < 0) return 1;
+        var count = 1;
+        var parts = new List<string>();
+        foreach (var part in record.Substring(mark + 1).Split('&', StringSplitOptions.RemoveEmptyEntries))
+            if (part.StartsWith("n=")) count = int.TryParse(part.Substring(2), out var n) ? Math.Max(1, n) : 1;
+            else parts.Add(part);
+        one = parts.Count == 0 ? record.Substring(0, mark) : record.Substring(0, mark) + "?" + string.Join("&", parts);
+        return count;
+    }
+
+    /// <summary>Make the samples agree with the shelf /secure/resale keeps, and drop what has spoiled or no longer loads. Called by every shop command.</summary>
+    private void SyncShelf()
+    {
+        if (!KeepsShelf()) return;
+        var daemon = LoadObject(ResaleDaemon);
+        foreach (var used in shelf)
+            if (!used.Sample.IsAlive || used.Sample.Call<int>("QueryValue") < 1)
+            {
+                daemon.Call("Discard", used.Record, "");
+                shelfVersion = -1;
+            }
+        var version = daemon.Call<int>("QueryVersion");
+        if (version == shelfVersion) return;
+        var old = shelf.ToList();
+        shelf.Clear();
+        foreach (var record in daemon.Call<List<string>>("QueryShelf") ?? new List<string>())
+        {
+            var count = CountOf(record, out var one);
+            var same = old.FirstOrDefault(u => u.Sample.IsAlive && CountOf(u.Record, out var theirs) >= 1 && theirs == one);
+            if (same != null)
+            {
+                old.Remove(same);
+                same.Record = record;
+                same.Count = count;
+                shelf.Add(same);
+                continue;
+            }
+            ObjectRef? sample = null;
+            var why = "";
+            try { sample = CloneStated(one); if (sample == null) why = "its state was refused"; }
+            catch (MudRuntimeException e) { why = e.Message; }
+            if (sample == null || sample.Call<int>("QueryValue") < 1)
+            {
+                sample?.Call("Vanish");
+                daemon.Call("Discard", record, why);
+                continue;
+            }
+            MoveObject(sample, Self);
+            shelf.Add(new Used { Id = ++lastUsedId, Record = record, Count = count, Sample = sample });
+        }
+        foreach (var gone in old) if (gone.Sample.IsAlive) gone.Sample.Call("Vanish");
+        shelfVersion = daemon.Call<int>("QueryVersion");
+    }
+
+    /// <summary>What this customer pays for one of a shelf entry: its value, changed by their shop_pay_pct, and never less than they would be paid for it.</summary>
+    private int UsedPrice(Used used, ObjectRef? buyer)
+    {
+        var value = used.Sample.Call<int>("QueryValue");
+        var price = Math.Round(value * Math.Max(0, ResaleFactor) * (1 + TradeMod(buyer, "shop_pay_pct") / 100), MidpointRounding.AwayFromZero);
+        var offer = Math.Ceiling(value * Pays * (1 + TradeMod(buyer, "shop_sell_pct") / 100));
+        return (int)Math.Clamp(Math.Max(price, offer), 1, int.MaxValue);
+    }
+
+    private double Pays => Math.Clamp(PaysFactor, 0, 1);
+
+    /// <summary>"second-hand sword" to "sword"; false, and the text as it was, without those words.</summary>
+    private static bool SecondHand(string name, out string bare)
+    {
+        foreach (var word in new[] { "second-hand ", "secondhand ", "second hand ", "used " })
+            if (name.StartsWith(word, StringComparison.OrdinalIgnoreCase)) { bare = name.Substring(word.Length).Trim(); return bare != ""; }
+        bare = name;
+        return false;
+    }
+
+    /// <summary>The shelf entry that answers to a name. "sword 2" counts on from the ordinary stock, in the order browse lists them, unless only is set.</summary>
+    private Used? FindUsed(string name, bool only)
+    {
+        var id = name.ToLowerInvariant();
+        var first = shelf.FirstOrDefault(u => u.Sample.IsAlive && u.Sample.Call<bool>("Id", id));
+        if (first != null) return first;
+        var position = SplitOrdinal(id, out var bare);
+        if (position == 0) return null;
+        if (!only) position -= stock.Count(s => s.Sample is { IsAlive: true } sample && sample.Call<bool>("Id", bare));
+        var same = shelf.Where(u => u.Sample.IsAlive && u.Sample.Call<bool>("Id", bare)).ToList();
+        return position >= 1 && position <= same.Count ? same[position - 1] : null;
+    }
+
     /// <summary>The price of one item of a stock entry: the listed price, times the quality multiplier for quality other than Common.</summary>
     private static int ListPrice(Stock entry) => entry.Quality == 1 ? entry.Price : Math.Max(1, (int)Math.Round(entry.Price * Item.QualityMultipliers[entry.Quality], MidpointRounding.AwayFromZero));
 
@@ -85,6 +265,8 @@ public class Shopkeeper : Npc
     {
         foreach (var entry in stock)
             if (entry.Sample is { IsAlive: true } sample) sample.Call("Vanish");
+        foreach (var used in shelf)
+            if (used.Sample.IsAlive) used.Sample.Call("Vanish");
     }
 
     /// <summary>What happens when a purchase of one has been paid for. Return false to refuse (the buyer is refunded).</summary>
@@ -140,26 +322,31 @@ public class Shopkeeper : Npc
     {
         if (ThisPlayer() is { } looker && !SellsTo(looker)) return false;
         if (TooDark()) return true;
+        SyncShelf();
         var header = $"{Name} has these for sale:";
         var text = new StringBuilder(header + "\n");
         var options = new List<Dictionary<string, object?>>();
         var picker = LoadObject("/secure/picker");
         var player = ThisPlayer();
-        for (var i = 0; i < stock.Count; i++)
+
+        void Offer(string id, ObjectRef sample, int count, int price, string mark)
         {
-            var entry = stock[i];
-            if (entry.Sample is not { IsAlive: true } sample) continue;
             // Padded by the width of the visible text, so markup in a name cannot shift the prices.
-            var item = Cap(sample.Call<string>("Short") ?? "something");
+            var item = Cap(ListName(sample.Call<string>("Short") ?? "something", count));
             // The short phrase of its tags ("slashing sword") and the calling note ("Mages and Priests only": nobody should buy what they cannot wear).
-            var tag = string.Join("; ", new[] { sample.Call<string>("QueryTagSummary") ?? "", sample.Call<string>("QueryCallingTag") ?? "" }.Where(x => x != ""));
-            var line = $"{UnitPrice(entry, player),5} gold{(tag == "" ? "" : "  (" + tag + ")")}";
+            var tag = string.Join("; ", new[] { sample.Call<string>("QueryTagSummary") ?? "", sample.Call<string>("QueryCallingTag") ?? "", mark }.Where(x => x != ""));
+            var line = $"{price,5} gold{(tag == "" ? "" : "  (" + tag + ")")}";
             text.Append($"  {item}{new string(' ', Math.Max(0, 32 - Markup(item, false).Length))}{line}\n");
             // A piece the customer's calling bars is said so in what the purchase costs: confirming it is the second asking that buy would want.
             var barred = player?.Call<string>("QueryCallingRefusal", sample);
-            var cost = $"It costs {UnitPrice(entry, player)} gold" + (string.IsNullOrEmpty(barred) ? "" : ". " + barred + " No gold is taken until you confirm");
-            options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", i.ToString(), item, line, sample.Call<string>("Long") ?? "", true, cost)!);
+            var cost = $"It costs {price} gold" + (string.IsNullOrEmpty(barred) ? "" : ". " + barred + " No gold is taken until you confirm");
+            options.Add(picker.Call<Dictionary<string, object?>>("MakeOption", id, item, line, sample.Call<string>("Long") ?? "", true, cost)!);
         }
+
+        for (var i = 0; i < stock.Count; i++)
+            if (stock[i].Sample is { IsAlive: true } sample) Offer(i.ToString(), sample, 1, UnitPrice(stock[i], player), "");
+        if (shelf.Count > 0) text.Append("Second-hand:\n");
+        foreach (var used in shelf) Offer("used " + used.Id, used.Sample, used.Count, UsedPrice(used, player), "second-hand");
         // Through the picker: a number buys that thing, as "buy NAME" does. A customer it cannot be offered to (or a stock too long for it) gets the plain list.
         if (player != null && options.Count > 0 && picker.Call<bool>("Open", player, header, options, nameof(PickedStock), Environment(player), $"{Name} stops waiting for you to choose."))
             return true;
@@ -173,6 +360,13 @@ public class Shopkeeper : Npc
         var from = PreviousObject();
         if (from == null || from.IsClone || from.Domain != "" || from.ProgramPath != "/secure/picker" || player == null || player != ThisPlayer()) return false;
         if (!SellsTo(player) || TooDark()) return false;
+        SyncShelf();
+        if (id != null && id.StartsWith("used "))
+        {
+            if (int.TryParse(id.Substring(5), out var number) && shelf.FirstOrDefault(u => u.Id == number) is { } used) return BuyUsed(player, used, 1, "", true);
+            Write("That is no longer for sale.\n");
+            return false;
+        }
         if (!int.TryParse(id, out var index) || index < 0 || index >= stock.Count || stock[index].Sample is not { IsAlive: true })
         {
             Write("That is no longer for sale.\n");
@@ -186,8 +380,11 @@ public class Shopkeeper : Npc
         if (ThisPlayer() is { } customer && !SellsTo(customer)) return false;
         if (TooDark()) return true;
         if (args == "" || !ParseAmount(args, out var count, out var all, out var noun) || all) { NotifyFail("Buy what?"); return false; }
-        var entry = Find(noun);
+        SyncShelf();
         var buyer = ThisPlayer();
+        var only = SecondHand(noun, out var bare);
+        var entry = Find(noun);
+        if (buyer != null && (only || entry == null) && FindUsed(only ? bare : noun, only) is { } used) { BuyUsed(buyer, used, count, args, false); return true; }
         if (entry == null || buyer == null) { Write($"{Name} does not sell '{Esc(args)}'. Try {{cmd}}browse{{/}}.\n"); return true; }
         BuyEntry(buyer, entry, count, args, false);
         return true;
@@ -203,20 +400,7 @@ public class Shopkeeper : Npc
         if (count > 1 && !sample.Call<bool>("QueryStackable")) { Write("You can buy that only one at a time.\n"); return false; }
         if (count > MaxPurchase) { Write($"{Name} cannot sell more than {MaxPurchase} at once.\n"); return false; }
         var total = (long)UnitPrice(entry, buyer) * count;
-        // A piece the buyer's calling bars: say so before taking any gold, and sell it only when asked a second time.
-        var barred = buyer.Call<string>("QueryCallingRefusal", sample);
-        if (barred != null && !confirmed)
-        {
-            var who = buyer.Call<string>("QueryName") ?? "";
-            if (!warned.TryGetValue(who, out var told) || told.path != entry.Path || told.until < TimeMs())
-            {
-                if (warned.Count > 200) warned.Clear();
-                warned[who] = (entry.Path, TimeMs() + 120000);
-                Write($"{barred} No gold has been taken. Say {{cmd}}buy {Esc(args)}{{/}} again if you want it anyway.\n");
-                return false;
-            }
-            warned.Remove(who);
-        }
+        if (!confirmed && AskAgain(buyer, sample, entry.Path, args)) return false;
         if (total > int.MaxValue || !buyer.Call<bool>("AddGold", -(int)total))
         {
             Write(count == 1 ? $"You cannot afford that. It costs {total} gold.\n" : $"You cannot afford that. {count} cost {total} gold.\n");
@@ -238,17 +422,81 @@ public class Shopkeeper : Npc
         return true;
     }
 
-    /// <summary>What a shopkeeper pays for one of an item: half its value, quality included; 0 for quest items.</summary>
-    private static int OfferFor(ObjectRef item) => item.Call<bool>("QueryQuestItem") ? 0 : item.Call<int>("QueryValue") / 2;
+    /// <summary>
+    /// A piece the buyer's calling bars: say so before taking any gold, and sell it only when asked a second time. True if they have only now been told.
+    /// </summary>
+    private bool AskAgain(ObjectRef buyer, ObjectRef sample, string path, string args)
+    {
+        if (buyer.Call<string>("QueryCallingRefusal", sample) is not { } barred) return false;
+        var who = buyer.Call<string>("QueryName") ?? "";
+        if (warned.TryGetValue(who, out var told) && told.path == path && told.until >= TimeMs())
+        {
+            warned.Remove(who);
+            return false;
+        }
+        if (warned.Count > 200) warned.Clear();
+        warned[who] = (path, TimeMs() + 120000);
+        Write($"{barred} No gold has been taken. Say {{cmd}}buy {Esc(args)}{{/}} again if you want it anyway.\n");
+        return true;
+    }
 
-    /// <summary>What a shopkeeper pays for n of a stack: half the value of the whole lot, rounded down. So eleven skins worth 1
+    /// <summary>
+    /// The purchase of count of a second-hand entry. The goods are made first, then paid for, then taken off the saved shelf, and only then handed
+    /// over and the buyer saved: a driver killed on the way can lose the thing, never make a second one of it.
+    /// </summary>
+    private bool BuyUsed(ObjectRef buyer, Used used, int count, string args, bool confirmed)
+    {
+        var sample = used.Sample;
+        var stacks = sample.Call<bool>("QueryStackable");
+        if (count > 1 && !stacks) { Write("You can buy that only one at a time.\n"); return false; }
+        if (count > used.Count) { Write($"{Name} has only {used.Count} of those second-hand.\n"); return false; }
+        if (!confirmed && AskAgain(buyer, sample, used.Record, args)) return false;
+        var total = (long)UsedPrice(used, buyer) * count;
+        CountOf(used.Record, out var one);
+        ObjectRef? goods;
+        try { goods = CloneStated(one); }
+        catch (MudRuntimeException) { goods = null; }
+        if (goods == null || (count > 1 && !goods.Call<bool>("SetQuantity", count)))
+        {
+            goods?.Call("Vanish");
+            Write("That is no longer for sale.\n");
+            return false;
+        }
+        if (total > int.MaxValue || !buyer.Call<bool>("AddGold", -(int)total))
+        {
+            goods.Call("Vanish");
+            Write(count == 1 ? $"You cannot afford that. It costs {total} gold.\n" : $"You cannot afford that. {count} cost {total} gold.\n");
+            return false;
+        }
+        var taken = false;
+        try { taken = LoadObject(ResaleDaemon).Call<bool>("Take", used.Record, count); }
+        finally
+        {
+            if (!taken) // refused, or the shelf could not be saved: nothing changes hands
+            {
+                goods.Call("Vanish");
+                buyer.Call("AddGold", (int)total);
+            }
+        }
+        if (!taken) { Write("That is no longer for sale.\n"); return false; }
+        var what = goods.Call<string>("Short");
+        MoveObject(goods, buyer);
+        goods.Call("Settle");
+        buyer.Call("SaveAfterFind");
+        buyer.Call("RestDisturbed", "buy");
+        Write($"You buy {what} second-hand for {total} gold.\n");
+        Say($"{buyer.Call<string>("QueryName")} buys {what} from {Name}.\n");
+        SyncShelf();
+        return true;
+    }
+
+    /// <summary>What a shopkeeper pays for n of a stack: half (PaysFactor) the value of the whole lot, rounded down. So eleven skins worth 1
     /// gold each fetch 5 gold, though one alone fetches nothing. Never more than buying them costs, so there is no loop in it.</summary>
-    private static long StackOffer(ObjectRef item, int n, ObjectRef? seller)
+    private long StackOffer(ObjectRef item, int n, ObjectRef? seller)
     {
         if (item.Call<bool>("QueryQuestItem")) return 0;
-        var half = (long)item.Call<int>("QueryValue") * Math.Max(0, n) / 2;
         var pct = TradeMod(seller, "shop_sell_pct"); // a trait that makes the shop pay more (or less) for what the customer sells
-        return pct == 0 ? half : (long)Math.Floor(item.Call<int>("QueryValue") * Math.Max(0, n) / 2.0 * (1 + pct / 100));
+        return (long)Math.Floor((double)item.Call<int>("QueryValue") * Math.Max(0, n) * Pays * (1 + pct / 100));
     }
 
     private bool CmdSell(string args)
@@ -261,8 +509,13 @@ public class Shopkeeper : Npc
         if (!all && count == 1) found = Present(noun.ToLowerInvariant(), seller) is { } one ? new List<ObjectRef> { one } : new List<ObjectRef>();
         else found = Matching(seller, noun).Where(o => !(all && seller.Call<bool>("IsEquipped", o))).ToList();
         if (found.Count == 0) { NotifyFail("Sell what?"); return false; }
+        SyncShelf();
         if (found.Any(o => o.Call<bool>("QueryQuestItem")) && !all) { Write($"{Name} will not buy that; it is too important.\n"); return true; }
-        found = found.Where(o => !o.Call<bool>("QueryQuestItem") && o.Call<int>("QueryValue") >= 1).ToList();
+        found = found.Where(o => !o.Call<bool>("QueryQuestItem")).ToList();
+        var dealt = found.Where(QueryDealsWith).ToList();
+        var others = found.Count - dealt.Count;
+        if (dealt.Count == 0 && others > 0) { RefuseTrade(); return true; }
+        found = dealt.Where(o => o.Call<int>("QueryValue") >= 1).ToList();
         if (found.Count == 0) { Write($"{Name} shrugs. \"That is not worth anything to me.\"\n"); return true; }
         var have = found.Sum(QuantityOf);
         if (!all && have < count) { Write($"You have only {have} that {Name} would buy.\n"); return true; }
@@ -270,6 +523,7 @@ public class Shopkeeper : Npc
         // One line per kind of thing sold: "a rusty sword (x3)" for three, not three lines.
         var order = new List<string>();
         var sold = new Dictionary<string, (string single, int n, long price)>();
+        var kept = new List<string>(); // the records that go on the second-hand shelf
         foreach (var item in found)
         {
             if (left <= 0) break;
@@ -281,8 +535,10 @@ public class Shopkeeper : Npc
             if (price < 1) { Write($"{Name} will not pay for {ListName(single, n)}: bring more and they are worth something by the lot.\n"); continue; }
             var part = n >= QuantityOf(item) ? item : item.Call<ObjectRef>("Split", n);
             if (part == null) continue;
+            var record = MayShelve(part, seller) ? RecordOf(part, n) : "";
             part.Call("Vanish");
             if (part.IsAlive) continue; // not gone, so not paid for
+            if (record != "") kept.Add(record);
             seller.Call("AddGold", (int)Math.Min(price, int.MaxValue));
             if (!sold.TryGetValue(key, out var g)) { g = (single, 0, 0); order.Add(key); }
             sold[key] = (g.single, g.n + n, g.price + price);
@@ -290,6 +546,14 @@ public class Shopkeeper : Npc
         if (order.Count > 0) seller.Call("RestDisturbed", "sell");
         foreach (var key in order)
             Write($"You sell {ListName(sold[key].single, sold[key].n)} to {Name} for {sold[key].price} gold.\n");
+        if (all && others > 0 && order.Count > 0) Write($"{Name} does not deal in the rest.\n");
+        if (kept.Count > 0)
+        {
+            // The seller reaches disk without the goods before the shelf reaches it with them (/secure/resale, "Order of writes").
+            seller.Call("SaveAfterFind");
+            try { LoadObject(ResaleDaemon).Call("Put", kept); }
+            catch (MudRuntimeException) { } // the shelf could not be saved (the driver logged why): the sale stands, and nothing is kept
+        }
         return true;
     }
 
@@ -298,20 +562,28 @@ public class Shopkeeper : Npc
         if (ThisPlayer() is { } valuer && !SellsTo(valuer)) return false;
         if (TooDark()) return true;
         var asker = ThisPlayer();
+        SyncShelf();
         var item = args == "" || asker == null ? null : Present(args, asker);
         if (item != null)
         {
+            if (!item.Call<bool>("QueryQuestItem") && !QueryDealsWith(item)) { RefuseTrade(); return true; }
             var n = QuantityOf(item);
             var unit = item.Call<bool>("QueryQuestItem") ? 0 : item.Call<int>("QueryValue");
             var total = StackOffer(item, n, asker);
             Write(unit < 1 ? $"{Name} would not buy {Single(item)} at any number: it is worth nothing here.\n"
-                : total < 1 ? $"{Name} would pay nothing for {Single(item)} alone, but 1 gold for every two.\n"
+                : total < 1 ? $"{Name} would pay nothing for {Single(item)} alone, but {(Pays == 0.5 ? "1 gold for every two" : "something for a lot of them")}.\n"
                 : n == 1 ? $"{Name} would pay {total} gold for {item.Call<string>("Short")}.\n"
-                : unit % 2 == 0 && TradeMod(asker, "shop_sell_pct") == 0 ? $"{Name} would pay {unit / 2} gold each for {item.Call<string>("Short")}, {total} gold in all.\n"
+                : Pays == 0.5 && unit % 2 == 0 && TradeMod(asker, "shop_sell_pct") == 0 ? $"{Name} would pay {unit / 2} gold each for {item.Call<string>("Short")}, {total} gold in all.\n"
                 : $"{Name} would pay {total} gold for {item.Call<string>("Short")} as a lot.\n");
             return true;
         }
+        var only = SecondHand(args, out var bare);
         var entry = args == "" ? null : Find(args);
+        if ((only || entry == null) && args != "" && FindUsed(only ? bare : args, only) is { } used)
+        {
+            Write($"{Cap(used.Sample.Call<string>("Short") ?? "It")} costs {UsedPrice(used, asker)} gold here, second-hand.\n");
+            return true;
+        }
         if (entry == null) { NotifyFail("Value what?"); return false; }
         Write($"{Cap(entry.Sample!.Call<string>("Short") ?? "It")} costs {UnitPrice(entry, asker)} gold here.\n");
         return true;

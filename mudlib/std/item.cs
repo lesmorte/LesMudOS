@@ -20,6 +20,15 @@ public class Item : Thing
     /// </summary>
     protected bool Bound;
     protected string BoundLine = "";
+    /// <summary>
+    /// The kinds of goods this is, as merchants with a trade name them (Shopkeeper.DealsIn): "gem", "fish". Empty (the default): what
+    /// its type says ("weapon", "armor", "food" ...), else "misc". A file that sets it replaces its type's answer.
+    /// </summary>
+    protected List<string> GoodsKinds = new();
+    /// <summary>No merchant buys it, whatever it is worth: it passes only from player to player.</summary>
+    protected bool NoMerchant;
+    /// <summary>Merchants buy it but never put it on their second-hand shelf: a one-of-a-kind thing each character is meant to earn.</summary>
+    protected bool NoResale;
     /// <summary>If set, "read <thing>" shows this text.</summary>
     protected string? ReadText;
     /// <summary>A magical property, in words, that Magical Lore and Appraise reveal ("raises maximum Vitality by 5"). Empty for none.</summary>
@@ -291,6 +300,22 @@ public class Item : Thing
 
     public bool QueryBound() => Bound;
     public virtual string QueryBoundLine() => BoundLine != "" ? BoundLine : "It is not a thing one parts with.";
+
+    /// <summary>The kinds of goods this is, for a merchant's trade: GoodsKinds, or what its type says, or "misc".</summary>
+    public List<string> QueryGoodsKinds()
+    {
+        var kinds = (GoodsKinds.Count > 0 ? GoodsKinds : TypeGoods()).Where(k => !string.IsNullOrEmpty(k)).Distinct().ToList();
+        return kinds.Count > 0 ? kinds : new List<string> { "misc" };
+    }
+
+    /// <summary>What the type of this item says it is as goods. A type overrides it; the default says nothing.</summary>
+    protected virtual List<string> TypeGoods() => new();
+
+    /// <summary>Does every merchant refuse it?</summary>
+    public virtual bool QueryNoMerchant() => NoMerchant;
+
+    /// <summary>Is it kept off second-hand shelves?</summary>
+    public bool QueryNoResale() => NoResale || QuestItem || Bound;
 
     public bool QueryStackable() => Stackable;
 

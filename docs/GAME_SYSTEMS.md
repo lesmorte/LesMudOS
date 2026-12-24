@@ -37,6 +37,7 @@ mudlib/std/
   card_table.cs  : Item, a table for a game of several people in turns: seats, onlookers, the absent taken out, a turn clock, throttled client data (section 16)
 mudlib/secure/
   lost_property.cs  the lost-property store (section 9, Corpses)
+  resale.cs         the shops' second-hand shelves (section on Shopkeeper)
   finds.cs          the register of finds: who has taken each hidden stash (section 9, Finds)
   comm.cs           say, tell, reply, whisper, shout and the cleaning of player text (section 15)
   channels.cs       the channel service: membership, switches, delivery (section 15)
@@ -204,6 +205,7 @@ Moved with the game: `docs/HOLLOWMERE_SYSTEMS.md` in the game repository.
 - Commands offered to players in the room: `browse` (what is for sale, with prices), `buy [N] <item>` (several only of stackable stock, as one stack, at most 1000), `sell [N|all] <item>` (pays half the value of one item, quality included, times the number sold; refuses value 0 and quest items), `value <item>` (per item and for the whole stack).
 - `AddStock(path, price, quality)` sells a quality; the price is the listed price times the quality's multiplier. A purchase of one calls `OnBuy(buyer, path)`, a purchase of several `OnBuyStack(buyer, path, count)`; both make the items with `CreateIn`.
 - Stock is unlimited; each purchase clones a new item into the buyer's inventory.
+- **Second-hand shelves.** A shopkeeper that calls `DealsIn(...)` buys only the kinds of goods it names and puts what players sell it on a shelf for the next customer, at full value (BUILDING.md, "A merchant's trade and second-hand shelf"). `/secure/resale` keeps the shelves as save records in its own file; only the merchant a shelf belongs to can reach it (the key is the caller's program path), and sandbox code never can. A sale saves the seller before the shelf, a purchase the shelf before the buyer, so a driver killed between the two writes can lose a thing but never make two of it.
 - The command is `browse`, not `list`, because `list` is the wizard directory command.
 
 Services use the same class with a different stock:
