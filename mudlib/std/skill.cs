@@ -94,7 +94,7 @@ public abstract class Skill : MudObject
     /// creature here (or, for a skill with no target, when anything follows it), the word is left to its other meaning.
     /// </summary>
     protected bool YieldsWord;
-    /// <summary>The element of the skill's damage: "fire", "frost", "shock", "holy" or "shadow" (the element family of /secure/tags), "" for none. An attack skill's blow
+    /// <summary>The element of the skill's damage: "fire", "frost", "shock", "holy", "shadow" or "poison" (the element family of /secure/tags), "" for none. An attack skill's blow
     /// carries it as the damage's kind, which the target's code can read (Living.OnDamaged, QueryLastDamageKind); a spell passes it to TakeDamage and AddTickEffect itself
     /// (QueryElement). Nothing else changes: no creature has a weakness or a resistance to it.</summary>
     protected string Element = "";
