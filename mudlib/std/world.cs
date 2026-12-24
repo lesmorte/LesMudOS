@@ -87,6 +87,12 @@ public class World : MudObject
     /// </summary>
     protected string ForkCostText = "";
 
+    /// <summary>
+    /// Experience for discoveries: an event type of the catalogue with xp=N pays it to each credited character, once for each subject, but never more
+    /// than this share of what their present level costs (0.05: a twentieth). 0: events pay no experience.
+    /// </summary>
+    protected double DiscoveryXpShare = 0;
+
     private static int[] ValidTable(int[] table)
     {
         if (table == null || table.Length != 9 || table[0] <= 0) return new int[0];
@@ -100,6 +106,8 @@ public class World : MudObject
     public string QueryXpRescaleText() => XpRescaleText.EndsWith("\n") ? XpRescaleText : XpRescaleText + "\n";
     public string QueryForkCostText(string name) => (ForkCostText == "" ? "You may take only one of the two" : ForkCostText).Replace("{name}", name ?? "");
     public string QueryLevelHeal() => LevelHeal == "next_half" ? "next_half" : "full";
+
+    public double QueryDiscoveryXpShare() => DiscoveryXpShare > 0 ? Math.Min(1.0, DiscoveryXpShare) : 0;
 
     public string QueryGameName() => GameName;
     public string QueryWorldName() => WorldName;
