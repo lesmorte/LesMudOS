@@ -746,15 +746,19 @@ public abstract class Adventurer : QuestJournal
         }
     }
 
+    /// <summary>What a skill's command word meant before it was the skill's: the character's own command of that name (their binding of the word was replaced), or false, so that another object's may answer.</summary>
+    private bool OrdinaryWord(string args) => QueryVerb() is "snuff" or "douse" or "extinguish" && CmdExtinguish(args);
+
     private bool CmdSkill(string args)
     {
         var skill = FindSkillByCommand(QueryVerb());
-        if (skill == null) return false;
+        if (skill == null) return OrdinaryWord(args);
         if (skill.Call<string>("QueryId") == "sneak") return CmdSneak(skill, args);
         args = args.Trim();
         var room = Environment();
         ObjectRef? target = null;
         var kind = skill.Call<string>("QueryTarget");
+        if (args != "" && skill.Call<bool>("QueryYieldsWord") && (kind == "none" || (args is not ("me" or "self") && (room == null || Present(args, room) is not { } named || !named.Call<bool>("IsCreature"))))) return OrdinaryWord(args);
         if (kind == "enemy")
         {
             if (InDark() && args != "")
@@ -1657,7 +1661,7 @@ public abstract class Adventurer : QuestJournal
     public bool SneakDeparts(ObjectRef destination)
     {
         var caller = PreviousObject();
-        if (caller == null || caller != Environment() || !TrustedCaller(caller) || !sneaking || Dead) return true;
+        if (caller == null || caller != Environment() || !TrustedCaller(caller) || !sneaking || Dead || slippingOut) return true;
         SyncSneakRoom();
         var stays = false;
         foreach (var creature in unaware.ToList())
@@ -1683,6 +1687,12 @@ public abstract class Adventurer : QuestJournal
         var caller = PreviousObject();
         var gone = new List<ObjectRef>();
         if (caller == null || caller == Self || !TrustedCaller(caller) || RestrictedCaller() != null || Dead || Environment() == null) return gone;
+        return SlipFrom();
+    }
+
+    private List<ObjectRef> SlipFrom()
+    {
+        var gone = new List<ObjectRef>();
         SyncSneakRoom();
         var room = Environment();
         foreach (var enemy in Enemies().Where(e => Environment(e) == room && e.Call<bool>("IsMonster")).ToList())
@@ -1697,6 +1707,31 @@ public abstract class Adventurer : QuestJournal
         }
         if (gone.Count > 0 && !QueryInCombat()) { sneaking = true; ArmSneakBeat(); }
         return gone;
+    }
+
+    private bool slippingOut;
+
+    /// <summary>
+    /// SlipAway, and then out of the room unseen: a random usable exit, still sneaking when they arrive, with no second notice roll and no Endurance for the way.
+    /// A creature that did notice remains an enemy, left behind. Returns the direction taken, or "" when nobody went (no way out, held fast, not trusted).
+    /// Trusted game code only (a skill).
+    /// </summary>
+    public string SlipOut()
+    {
+        var caller = PreviousObject();
+        if (caller == null || caller == Self || !TrustedCaller(caller) || RestrictedCaller() != null || Dead || Environment() is not { } room) return "";
+        if (QueryMovementBarred() > 0) { Tell(QueryMovementBarLine() + "\n"); return ""; }
+        var exits = room.Call<List<string>>("QueryUsableExits", Self) ?? new List<string>();
+        if (exits.Count == 0) return "";
+        SlipFrom();
+        var direction = exits[Random(exits.Count)];
+        sneaking = true;
+        slippingOut = true;
+        try { room.Call("MoveThrough", Self, direction); }
+        finally { slippingOut = false; }
+        if (Environment() != room) return direction;
+        if (QueryInCombat()) sneaking = false; // the way was not open after all, and somebody here has them in sight
+        return "";
     }
 
     /// <summary>The Endurance a room costs a sneaker: the skill's number at their rank, changed by the trait mod sneak_cost (-1 is one less), never below 0.</summary>
@@ -2302,7 +2337,8 @@ public abstract class Adventurer : QuestJournal
             }
         }
         if (QueryMovementBarred() > 0) { Tell(QueryMovementBarLine() + "\n"); return true; }
-        if (Random(4) == 0) { Tell("You try to flee, but cannot get away!\n"); return true; }
+        // The mod sure_flee (an effect or a trait): a flight that cannot fail.
+        if (QueryMod("sure_flee") <= 0 && Random(4) == 0) { Tell("You try to flee, but cannot get away!\n"); return true; }
         // Told to this character directly (not to whoever the driver thinks is typing), and always before the new room is described.
         Tell($"You flee {direction}!\n");
         room.Call("MoveThrough", Self, direction);
