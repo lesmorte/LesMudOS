@@ -1552,6 +1552,10 @@ def assigned_numbers(toks, field):
     return found
 
 
+# The percentages on the three resources' maximums and regeneration (docs/BUILDING.md, "Trait hooks").
+RESOURCE_PCT_KEYS = tuple(f"{r}_{w}_pct" for r in ("vitality", "endurance", "focus") for w in ("max", "regen"))
+
+
 def mod_assignments(toks):
     """Mods["key"] = number; in a token stream: a list of (key, value)."""
     found = []
@@ -1668,6 +1672,8 @@ def lint_skill_data(lib, everything, report):
                 report(p, 26, ERROR, f'Mods["block_stagger"] = {value:g}: seconds from 1 to 30')
             if key in ("shop_pay_pct", "shop_sell_pct") and not (-50 <= value <= 100):
                 report(p, 26, ERROR, f'Mods["{key}"] = {value:g}: a percent from -50 to 100')
+            if key in RESOURCE_PCT_KEYS and not (-100 <= value <= 1000):
+                report(p, 26, ERROR, f'Mods["{key}"] = {value:g}: a percent from -100 to 1000')
             prefix = next((x for x in ("damage_vs_", "corpse_quality_") if key.startswith(x)), None)
             if prefix and reg is not None:
                 tag = key[len(prefix):].replace("_", "-")

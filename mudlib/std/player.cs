@@ -650,6 +650,23 @@ public class Player : Adventurer
                   "up from resting. A thing you find is found for you alone. Looking at what a room mentions may show you a hidden way at once.\n");
             return true;
         }
+        if (args.Trim().ToLowerInvariant() is "reaction" or "reactions")
+        {
+            Write("Reactions: a reaction is a skill you use at once, even between your own actions: while you are ready or recovering, and without moving the time at which\n" +
+                  "  you are next ready or changing what you are preparing. It has a wait of its own (the {cmd}skills{/} list shows it, \"reaction; ... every 20 s\"), after which you may use it\n" +
+                  "  again, and you may use only one reaction every few seconds, whichever it is. It costs what it says, and it is refused while you are in the middle of preparing\n" +
+                  "  another action. Some creatures have reactions too. {cmd}help{/} SKILL tells you more of one of yours.\n");
+            return true;
+        }
+        if (args.Trim().ToLowerInvariant() is "choice" or "choices" or "fork" or "forks")
+        {
+            Write("Choices: at some levels your calling offers a choice of one of two: a skill, a spell or a trait on each side. Until you choose, you have neither. When one is\n" +
+                  "  waiting, {cmd}skills{/} and {cmd}score{/} say so, and {cmd}choices{/} opens it: a list of the two, with what each does. Type the number of the one you want, then the same\n" +
+                  "  number again to confirm it ({cmd}cancel{/} puts it off, and {cmd}choices{/} brings it back). {cmd}help{/} 1 or {cmd}help{/} 2 tells you more of that one first.\n" +
+                  "  The one you take is yours and is saved. The world may let a trainer change it later; ask the trainers of your calling.\n");
+            return true;
+        }
+        if (SkillHelp(args) is { } skillTopic) { Write(skillTopic); return true; }
         Write(
             "New here? {cmd}help start{/} says where to begin.\n" +
             "Commands: {cmd}look{/} [at THING], {cmd}say{/} TEXT, {cmd}get{/} [N|all] THING, {cmd}drop{/} [N|all] THING, {cmd}inventory{/} ({cmd}i{/}),\n" +

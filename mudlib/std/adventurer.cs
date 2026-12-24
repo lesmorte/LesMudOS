@@ -95,24 +95,34 @@ public abstract class Adventurer : QuestJournal
 
     private int Modified(double value, string key) => (int)Math.Round(value * (1 + ClassModifier(key) / 100.0), MidpointRounding.AwayFromZero);
 
+    /// <summary>A percentage from the trait and effect mods (<c>vitality_max_pct</c> and the like, read through QueryMod) on a value already worked out; 0 changes nothing, and a result is never below 1.</summary>
+    private int ModPct(int value, string key)
+    {
+        var pct = QueryMod(key);
+        return pct == 0 ? value : Math.Max(1, (int)Math.Round(value * (1 + pct / 100.0), MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>A regeneration rate with its percentage mod (<c>focus_regen_pct</c> and the like) applied; never below 0.</summary>
+    private double RegenPct(double rate, string key) => rate * Math.Max(0.0, 1 + QueryMod(key) / 100.0);
+
     public override int QueryMaxVitality() =>
-        Modified(vitalityBase + vitalityPerLevel * Level + 2 * QueryAttribute("vigor"), "vitality") + EquipmentVitalityBonus();
+        ModPct(Modified(vitalityBase + vitalityPerLevel * Level + 2 * QueryAttribute("vigor"), "vitality"), "vitality_max_pct") + EquipmentVitalityBonus();
 
     public override int QueryMaxEndurance() =>
-        Modified(enduranceBase + endurancePerLevel * Level + 2 * QueryAttribute("resolve") + QueryAttribute("vigor"), "endurance");
+        ModPct(Modified(enduranceBase + endurancePerLevel * Level + 2 * QueryAttribute("resolve") + QueryAttribute("vigor"), "endurance"), "endurance_max_pct");
 
     public override int QueryMaxFocus() =>
-        Modified(focusBase + focusPerLevel * Level + 2 * QueryAttribute("insight") + QueryAttribute("spirit"), "focus");
+        ModPct(Modified(focusBase + focusPerLevel * Level + 2 * QueryAttribute("insight") + QueryAttribute("spirit"), "focus"), "focus_max_pct");
 
-    public override double QueryEnduranceRegen() =>
-        QueryMaxEndurance() * (EnduranceRegenBase + (QueryAttribute("resolve") + QueryAttribute("vigor")) * EnduranceRegenPerPoint) * (1 + ClassModifier("endurance_regen") / 100.0);
+    public override double QueryEnduranceRegen() => RegenPct(
+        QueryMaxEndurance() * (EnduranceRegenBase + (QueryAttribute("resolve") + QueryAttribute("vigor")) * EnduranceRegenPerPoint) * (1 + ClassModifier("endurance_regen") / 100.0), "endurance_regen_pct");
 
-    public override double QueryFocusRegen() =>
-        QueryMaxFocus() * (FocusRegenBase + (QueryAttribute("insight") + QueryAttribute("spirit")) * FocusRegenPerPoint) * (1 + ClassModifier("focus_regen") / 100.0);
+    public override double QueryFocusRegen() => RegenPct(
+        QueryMaxFocus() * (FocusRegenBase + (QueryAttribute("insight") + QueryAttribute("spirit")) * FocusRegenPerPoint) * (1 + ClassModifier("focus_regen") / 100.0), "focus_regen_pct");
 
     /// <summary>Vitality regained per 10 seconds out of combat, before the safe room and Survival Training.</summary>
-    public override double QueryVitalityRegen() =>
-        (VitalityRegenBase + QueryAttribute("vigor") * VitalityRegenPerVigor) * (1 + ClassModifier("vitality_regen") / 100.0);
+    public override double QueryVitalityRegen() => RegenPct(
+        (VitalityRegenBase + QueryAttribute("vigor") * VitalityRegenPerVigor) * (1 + ClassModifier("vitality_regen") / 100.0), "vitality_regen_pct");
 
     protected override double ClassModifier(string key)
     {
@@ -964,27 +974,31 @@ public abstract class Adventurer : QuestJournal
     }
 
     /// <summary>The nearest level above this one at which a class gives something, and what it gives (one line each; a fork reads as a choice between its two).</summary>
-    private (int Level, List<string> Lines) NextGains()
+    private (int Level, List<string> Lines) NextGains() => NextGainsWithFiles() is var (level, lines, _) ? (level, lines) : (0, new List<string>());
+
+    /// <summary>NextGains, and with it the skill and trait files of that level (a fork gives both of its sides): what "Still to come" names.</summary>
+    private (int Level, List<string> Lines, List<ObjectRef> Files) NextGainsWithFiles()
     {
-        var found = new List<(int Level, string Line)>();
+        var found = new List<(int Level, string Line, List<ObjectRef> Files)>();
         foreach (var cls in classObjects)
         {
             foreach (var sid in cls.Call<List<string>>("QuerySkills") ?? new List<string>())
                 if (cls.Call<int>("QuerySkillLevel", sid) is var at && at > Level && SkillFile(sid) is { } skill)
-                    found.Add((at, skill.Call<string>("QueryTitle") ?? sid));
+                    found.Add((at, skill.Call<string>("QueryTitle") ?? sid, new List<ObjectRef> { skill }));
             foreach (var tid in cls.Call<List<string>>("QueryTraits") ?? new List<string>())
                 if (cls.Call<int>("QueryTraitLevel", tid) is var at && at > Level && SkillFile(tid) is { } trait)
-                    found.Add((at, (trait.Call<string>("QueryTitle") ?? tid) + " (trait)"));
+                    found.Add((at, (trait.Call<string>("QueryTitle") ?? tid) + " (trait)", new List<ObjectRef> { trait }));
         }
-        foreach (var f in AllForks().Where(f => f.Level > Level)) found.Add((f.Level, $"a choice between {f.FirstTitle} and {f.SecondTitle}"));
-        if (found.Count == 0) return (0, new List<string>());
+        foreach (var f in AllForks().Where(f => f.Level > Level))
+            found.Add((f.Level, $"a choice between {f.FirstTitle} and {f.SecondTitle}", new[] { f.First, f.Second }.Select(SkillFile).OfType<ObjectRef>().ToList()));
+        if (found.Count == 0) return (0, new List<string>(), new List<ObjectRef>());
         var next = found.Min(x => x.Level);
-        return (next, found.Where(x => x.Level == next).Select(x => x.Line).ToList());
+        return (next, found.Where(x => x.Level == next).Select(x => x.Line).ToList(), found.Where(x => x.Level == next).SelectMany(x => x.Files).ToList());
     }
 
     /// <summary>
-    /// What "help NAME" says for a class this character holds (not the calling) or for a skill of a hidden class they hold; null for any
-    /// other word, so that a character without the class gets the answer given to any word the game does not know.
+    /// What "help NAME" says for a class this character holds (not the calling); null for any other word, so that a character without the
+    /// class gets the answer given to any word the game does not know. (The skills of a class, hidden or not, are SkillHelp's.)
     /// </summary>
     protected string? HeldHelp(string topic)
     {
@@ -1005,15 +1019,40 @@ public abstract class Adventurer : QuestJournal
                         text.Append($"  {later.Call<string>("QueryTitle")} (at level {cls.Call<int>("QuerySkillLevel", sid)})\n");
                 return text.ToString();
             }
-            if (!cls.Call<bool>("QueryHidden")) continue;
-            foreach (var sid in cls.Call<List<string>>("QuerySkills") ?? new List<string>())
-            {
-                if (cls.Call<int>("QuerySkillLevel", sid) > Level || SkillFile(sid) is not { } skill) continue;
-                if (topic == (skill.Call<string>("QueryCommand") ?? "").ToLowerInvariant() || topic == (skill.Call<string>("QueryTitle") ?? "").ToLowerInvariant())
-                    return skill.Call<string>("QueryHelpText") is { Length: > 0 } help ? help + "\n" : SkillLine(skill) + "\n";
-            }
         }
         return null;
+    }
+
+    /// <summary>
+    /// "help WORD" for a skill, spell or trait: its command word, id or title, for what this character has (their classes' skills and traits, what
+    /// an item grants, both sides of their own forks) or sees in their own `skills` list (the "Still to come" block). The skills of a class
+    /// the character does not hold are never looked at, so a hidden class stays as invisible here as it is in `skills`. Null for any other word.
+    /// </summary>
+    protected string? SkillHelp(string topic)
+    {
+        var word = string.Join(" ", (topic ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        if (word == "") return null;
+        var seen = new List<ObjectRef>();
+        void Add(ObjectRef? file) { if (file != null && !seen.Contains(file)) seen.Add(file); }
+        foreach (var s in classSkills.Concat(classTraits).Concat(GrantedSkills())) Add(s);
+        foreach (var f in AllForks()) { Add(SkillFile(f.First)); Add(SkillFile(f.Second)); }
+        foreach (var s in NextGainsWithFiles().Files) Add(s);
+        ObjectRef? Pick(Func<ObjectRef, string> key) => seen.FirstOrDefault(s => key(s).ToLowerInvariant() == word && key(s) != "");
+        var skill = Pick(s => s.Call<string>("QueryCommand") ?? "") ?? Pick(s => s.Call<string>("QueryId") ?? "") ?? Pick(s => string.Join(" ", (s.Call<string>("QueryTitle") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)));
+        if (skill == null) return null;
+        var rank = Math.Max(1, QuerySkillRank(skill.Call<string>("QueryId") ?? ""));
+        var command = skill.Call<string>("QueryCommand") ?? "";
+        var text = new StringBuilder(skill.Call<string>("QueryTitleAt", rank) ?? word);
+        if (command != "") text.Append($" ({{cmd}}{command}{{/}})");
+        var delay = (QueryReaction() + skill.Call<double>("QueryReactionMod") + skill.Call<double>("QueryRecovery")) * 2;
+        var timing = (skill.Call<string>("TimingWith", delay, rank, QueryEnduranceCharge(skill), QueryFocusCharge(skill)) ?? "").Trim();
+        text.Append('\n');
+        if (timing != "") text.Append(timing + "\n");
+        var summary = skill.Call<string>("QuerySummaryAt", rank) ?? "";
+        var help = skill.Call<string>("QueryHelpText") ?? "";
+        if (summary != "") text.Append(summary + "\n");
+        if (help != "" && help != summary) text.Append(help + "\n");
+        return text.ToString();
     }
 
     private string SkillLine(ObjectRef skill)

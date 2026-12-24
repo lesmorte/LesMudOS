@@ -386,14 +386,19 @@ public abstract class Skill : MudObject
     /// <summary>The same line with the costs this user will really be charged (after the reductions of their traits), which the skills list shows.</summary>
     public string LineWith(double delaySeconds, int rank, int endurance, int focus)
     {
+        var name = Command == "" ? Title : $"{{cmd}}{Command}{{/}} ({QueryTitleAt(rank)})";
+        return $"{name}{TimingWith(delaySeconds, rank, endurance, focus)}: {QuerySummaryAt(rank)}";
+    }
+
+    /// <summary>The bracketed part of the skills line, with the space before it ("" for a trait): " [free; 3.0 s]", " [reaction; 5 Focus; every 12 s]".</summary>
+    public string TimingWith(double delaySeconds, int rank, int endurance, int focus)
+    {
         var cost = new List<string>();
         if (endurance > 0) cost.Add($"{endurance} Endurance");
         if (focus > 0) cost.Add($"{focus} Focus");
         var costs = cost.Count == 0 ? "free" : string.Join(", ", cost);
-        var timing = Kind == "trait" ? "" : Reaction ? $" [reaction; {costs}; every {QueryWaitSeconds(rank)} s]" : $" [{costs}; " +
+        return Kind == "trait" ? "" : Reaction ? $" [reaction; {costs}; every {QueryWaitSeconds(rank)} s]" : $" [{costs}; " +
             (Preparation > 0 ? $"wind-up {Num(Preparation * 2)} s, " : "") + $"{Num(delaySeconds)} s]";
-        var name = Command == "" ? Title : $"{{cmd}}{Command}{{/}} ({QueryTitleAt(rank)})";
-        return $"{name}{timing}: {QuerySummaryAt(rank)}";
     }
 
     private static string Num(double value)
