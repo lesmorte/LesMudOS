@@ -23,6 +23,8 @@ public class RecipeBook : Item
 
     public List<string> QueryTeaches() => new(Teaches);
 
+    protected override List<string> TypeGoods() => new() { "book" };
+
     public override void Init()
     {
         base.Init();

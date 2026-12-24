@@ -15,6 +15,8 @@ public class Tool : Item
 
     public string QueryToolType() => ToolType;
 
+    protected override List<string> TypeGoods() => new() { "tool" };
+
     public override string Long() => base.Long() + $"It is a tool ({ToolType}) of {QueryQualityName()} quality. Carry it: it is used when you need it.\n";
 
     public override string Appraisal() => base.Appraisal().TrimEnd('\n') + $" Tool: {ToolType}.\n";

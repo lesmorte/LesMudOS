@@ -33,6 +33,8 @@ public class LightSource : Item
 
     public bool IsLightSource() => true;
 
+    protected override List<string> TypeGoods() => new() { "light" };
+
     public bool QueryLit() => lit;
 
     public int QueryLightValue() => lit ? LightValue : 0;
