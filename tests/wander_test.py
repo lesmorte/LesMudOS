@@ -269,11 +269,13 @@ def run():
     check("the crowd of a range", W(w, f"wcall {POP} QueryCrowd {T[:-1]}:pen"), "1")
 
     print("\n=== steps")
+    # A game's own world may have wanderers of its own, loaded at boot: count from what is there.
+    before = int(re.search(r"wanderers=(\d+)", W(w, f"wcall {POP} QueryClock")).group(1))
     W(w, f"wmake {T}mob/hare {T}f1 4")
     W(w, f"wmake {T}mob/leashed {T}f2 1")
     time.sleep(1.0)
     clock = W(w, f"wcall {POP} QueryClock")
-    check("the wanderers joined the register and the range is awake", clock, "wanderers=5", "running=True")
+    check("the wanderers joined the register and the range is awake", clock, f"wanderers={before + 5}", "running=True")
     seen, tethered, bad = set(), set(), []
     for _ in range(80):
         time.sleep(0.4)

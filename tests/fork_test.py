@@ -137,9 +137,20 @@ def relogin(run, old, name):
     return c
 
 
+def engine_levels(mudlib):
+    """The experience the players are given here is counted on the engine's own table: a game's world may have one of its own, so it is emptied."""
+    path = os.path.join(mudlib, h.WORLD_CONFIG.lstrip("/") + ".cs")
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+    source = re.sub(r"\b(XpTable|PreviousXpTable)\s*=\s*new int\[\]\s*\{[^}]*\}", r"\1 = new int[0]", source)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(source)
+
+
 def main():
     run = k.Run("fork")
     h.set_world(run.mudlib, ForkCostText="Taking {name} is for good, unless a trainer changes it.")
+    engine_levels(run.mudlib)
     run.write("/classes/fkfighter", CALLING)
     for name, src in (("fk_alpha", ALPHA), ("fk_beta", BETA), ("fk_plain", PLAIN), ("fk_hardy", HARDY), ("fk_nimble", NIMBLE), ("fk_gift", GIFT)):
         run.write("/skills/" + name, src)
