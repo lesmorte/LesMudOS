@@ -71,6 +71,8 @@ public abstract class PlayerClass : MudObject
     protected string GateOpen = "";
     protected string GateLook = "";
     protected string GateReissue = "";
+    /// <summary>What the door says to one who tries it in a fight ("": the ordinary words).</summary>
+    protected string GateFight = "";
     /// <summary>The first number of a reference on the paper (the register's serial is added to it).</summary>
     protected int SerialBase;
     /// <summary>The level at which each skill is given; a skill not named here is given at once.</summary>
@@ -178,7 +180,7 @@ public abstract class PlayerClass : MudObject
     public string QueryLine(string which) => which switch
     {
         "found" => SummonsFound, "text" => SummonsText, "bound" => BoundLine, "knock" => GateKnock, "again" => GateAgain,
-        "open" => GateOpen, "look" => GateLook, "reissue" => GateReissue, _ => "",
+        "open" => GateOpen, "look" => GateLook, "reissue" => GateReissue, "fight" => GateFight, _ => "",
     };
     /// <summary>The level at which the class gives a skill: 0 (at once) for a skill it names no level for.</summary>
     public int QuerySkillLevel(string skillId) => SkillLevels.GetValueOrDefault(skillId ?? "", 0);

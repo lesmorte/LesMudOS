@@ -19,6 +19,9 @@ public class Weapon : Item
 
     public override string QuerySlot() => "weapon";
 
+    /// <summary>"weapon" and its kind, so that a bowyer can deal in bows alone.</summary>
+    protected override List<string> TypeGoods() => new() { "weapon", Category };
+
     public int QueryDamageMin() => DamageMin;
 
     public int QueryDamageMax() => DamageMax;

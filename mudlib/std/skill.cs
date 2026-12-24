@@ -85,6 +85,15 @@ public abstract class Skill : MudObject
     /// fight on, the user sneaking). Used any other way it is refused before anything is paid or begun. Such a blow is an opener: the cap below applies to it.
     /// </summary>
     protected bool FromHidingOnly;
+    /// <summary>True for an attack that cannot be dodged. A ward refuses it, the hit roll may still miss and a shield may still block it.</summary>
+    protected bool NoDodge;
+    /// <summary>True for a skill that may be used once in a fight, and in any case not twice within a minute. Counted when the action begins.</summary>
+    protected bool OncePerFight;
+    /// <summary>
+    /// True for a skill whose command word means something else in other mouths ("snuff" a torch, "value" a sword in a shop): when what follows the word is not a
+    /// creature here (or, for a skill with no target, when anything follows it), the word is left to its other meaning.
+    /// </summary>
+    protected bool YieldsWord;
     /// <summary>The element of the skill's damage: "fire", "frost", "shock", "holy" or "shadow" (the element family of /secure/tags), "" for none. An attack skill's blow
     /// carries it as the damage's kind, which the target's code can read (Living.OnDamaged, QueryLastDamageKind); a spell passes it to TakeDamage and AddTickEffect itself
     /// (QueryElement). Nothing else changes: no creature has a weakness or a resistance to it.</summary>
@@ -265,6 +274,9 @@ public abstract class Skill : MudObject
     public string QueryConsumesItem() => ConsumesItem;
     public bool QueryFromHidingOnly() => FromHidingOnly;
     public string QueryElement() => Element;
+    public bool QueryNoDodge() => NoDodge;
+    public bool QueryYieldsWord() => YieldsWord;
+    public bool QueryOncePerFight() => OncePerFight;
 
     /// <summary>The seconds an effect of this skill lasts for this user: seconds, longer by their mod duration_pct_ + this skill's id. Use it for every duration a Resolve places.</summary>
     protected int Lasting(ObjectRef user, int seconds) => user.Call<int>("QueryScaledDuration", QueryId(), seconds);
@@ -352,6 +364,18 @@ public abstract class Skill : MudObject
 
     /// <summary>After an attack skill's blow has missed or been dodged.</summary>
     public virtual void OnMiss(ObjectRef user, ObjectRef target) { }
+
+    /// <summary>After a ward this skill placed (Living.GrantWard with this skill) has refused a blow: user bears the ward; damage is what a plain blow of the attacker's would have rolled.</summary>
+    public virtual void OnWard(ObjectRef user, ObjectRef attacker, int damage) { }
+
+    /// <summary>Points added to the hit roll of an attack skill against this very target (a stance the user is in, a mark on the target). Asked for every blow.</summary>
+    public virtual int QueryToHitAgainst(ObjectRef user, ObjectRef target) => 0;
+
+    /// <summary>Damage added to the blow of an attack skill against this very target; part of the roll, as BonusDamage is.</summary>
+    public virtual int QueryDamageAgainst(ObjectRef user, ObjectRef target) => 0;
+
+    /// <summary>The damage factor of an attack skill against this very target, in place of DamageFactor and the low share's factor; 0 leaves them as they are.</summary>
+    public virtual double QueryFactorAgainst(ObjectRef user, ObjectRef target) => 0;
 
     /// <summary>The line the skills list shows, at rank I. delaySeconds is this user's total delay for it.</summary>
     public string Line(double delaySeconds) => LineAt(delaySeconds, 1);

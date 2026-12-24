@@ -550,6 +550,26 @@ public class ExampleShopkeeper : Shopkeeper
 }
 ```
 
+#### A merchant's trade and second-hand shelf
+
+A shopkeeper that says nothing more buys anything of value, and what it buys is gone. Give it a trade and two things change: it buys only what belongs to the trade, and what players sell it goes on a **second-hand shelf** for the next customer.
+
+```csharp
+DealsIn("weapon", "armor", "ore");                 // the kinds of goods; "*" is everything; none at all: buys nothing
+AlsoDealsIn("/domains/example/pelt");              // single files, whatever their kind
+NeverDealsIn("/domains/example/helm", "blood");    // files or kinds left out of the above
+NotMyTrade = "Orrin shakes his head. \"Steel, friend. Only steel.\"";   // said instead of the plain refusal
+PaysFactor = 0.5; ResaleFactor = 1.0;              // the defaults: pays half the value, asks the whole of it
+```
+
+**What kind a thing is** (`QueryGoodsKinds()`) follows from its type: a weapon is `weapon` and its category (`bow`, `sword`); something worn is `armor` (a shield also `shield`), or `trinket`; `/std/skin`, `/std/blood` and `/std/meat` are `skin`, `blood` and `meat`; a consumable is `food` (eaten), `drink` or `medicine` (applied); a material is `material` and each of its categories in the materials table (`herb`, `cloth`, `ore`); then `tool`, `light` and `book`. Anything else is `misc`. A file that wants another answer sets it, and that replaces the type's: `GoodsKinds.Add("potion");`.
+
+**Two flags on an item.** `NoMerchant = true` : no merchant buys it, with a trade or without; it passes only from player to player (blood the beast table marks scarce is always so). `NoResale = true` : merchants buy it and it is gone, never on a shelf; for a boss's drop, a find or a quest's reward, which each character is meant to earn. Quest items and bound items are never bought.
+
+**The shelf** (`/secure/resale`) holds save records, one shelf for each merchant's file, at most 20 entries: things alike (file, quality, properties) share an entry of up to 50; when it is full the oldest entry goes. What the merchant sells every day goes back to its stock. What a wizard sells is not kept. `browse` marks these lines `second-hand`; `buy` and `value` take a name, which the ordinary stock answers first, or `second-hand NAME`. The shelf is saved at every sale and purchase and is there after a restart; a thing that spoils, or whose file no longer loads, is dropped.
+
+A merchant that binds its own `sell` in place of the shopkeeper's has no part in this.
+
 ## Creatures
 
 ### A monster with loot
@@ -1132,7 +1152,7 @@ public class Warren : Maze
 
 | Member | What |
 |---|---|
-| `Level(rows...)` | One level; call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
+| `Level(rows...)` | One level (or `Generate`: "A generated maze" below); call it once a level, the first is the top. At most 30 by 30, and 9 levels. |
 | `Entrance(cell, dir, room)`, `Exit(...)` | A link to a real room, which must have its way back to the cell. |
 | `Shape(kind, short, longs...)` | `deadend`, `corridor`, `bend`, `junction`, `cross`; `+up`, `+down` for the stair sentence. |
 | `Detail`, `Smell`, `Sound`, `Light(n)`, `Dark()` | For every room of the maze. Never `Safe` as a whole. |
@@ -1141,6 +1161,35 @@ public class Warren : Maze
 | `Wanderer(path, range: Self)` | Placed and kept as `Spawn`'s. It walks the maze if its own file calls `SetWander` and leaves `WanderRange` empty: its range is then the rooms of the directory it stands in, which is the maze. A generator can use a maze's rooms too (`DefineRange("warren", "/domains/x/warren/*")` in the area). |
 
 The rooms take their area from the maze file's directory (`/domains/x/area.cs`). `update /domains/x/warren` recompiles the maze and rebuilds every room of it that is loaded, with the people in them; `update` of one room rebuilds that room. A mistake in the grid itself (rows of different lengths, levels of different sizes, a number above 63, a `Cell` or a link on a cell that is not there) stops the maze from loading, and none of its rooms can be made: the error says why. Anything else (an opening with no way back, a cell nobody can reach) does not stop it; `QueryProblems()` on the maze lists it, and the lint (check 22) reports it as an error: every opening matched, every cell reachable from an entrance and an entrance reachable from every cell (a warning past a `OneWay`), the links' rooms exist and lead back, no file in the maze's directory, the spawn and item paths exist, and a wanderer that does not call `SetWander`. The lint also counts a maze's rooms as rooms that exist, so a real room may lead into one. `tests/maze_test.py` has small fixture mazes that use every part.
+
+### A generated maze
+
+A maze can be made for you in place of being drawn: `Generate` instead of `Level`.
+
+```csharp
+protected override void Define()
+{
+    Name("The Drifts");
+    Generate(rows: 8, cols: 10, levels: 1, seed: 2000);
+    Braid(30);                                // about 30 in every 100 dead ends are opened into loops
+    Reshape(days: 1);                         // new passages every day, while nobody is inside
+    Entrance(cell: "r1c1", dir: "west", room: "/domains/x/gate");
+    Exit(cell: "r8c10", dir: "east", room: "/domains/x/den");
+    Cell("r5c5").Short("A wide place").Item("/domains/x/obj/bone");
+    // Shape, Detail, Spawn, Wanderer and the rest as for a drawn maze
+}
+```
+
+| Member | What |
+|---|---|
+| `Generate(rows, cols, levels, seed)` | A grid of that size, at most 30 by 30 and 9 levels (`levels` and `seed` are 1 if left out). The same seed makes the same maze in every run. Every cell is a room, and there is exactly one way between any two. |
+| `Braid(percent)` | The share of the dead ends that are joined to a neighbour, which makes loops: 0 (the default) none, 100 all of them. |
+| `Reshape(days)` | New passages every so many real days (1 if left out), counted from midnight UTC. |
+
+- **Links and cells.** Every cell exists and is joined to every other whatever the seed, so `Entrance`, `Exit` and `Cell(...)` may name any cell of the grid. A link must be on the edge, and its opening is made for it. A cell's own `Long` should not say where the passages go. `OneWay` and `Block` are refused, because the opening they name may not be there.
+- **Reshaping** never happens with a player inside, nor with the body of one whose connection dropped: the maze looks every minute, and takes its new shape once it is empty. The rooms are not rebuilt. What lies in them, and the creatures, stay where they are; only the openings and the text that goes with the shape change. The shape is worked out from the seed and the date, so nothing is saved and a restart does not change it; a character who quit inside comes back to the same cell, whose passages may be new.
+- **Seeing it.** `QueryRows()` on the maze gives the present grid in the numbers of `Level`, which can be pasted into a `Level` to keep it. `TryReshape()` takes the new shape at once if one is due and the maze is empty.
+- **Lint** (check 22) reads `Generate`, `Braid` and `Reshape` as plain whole numbers, and checks the links, cells and spawns as for a drawn maze.
 
 ## What people know
 
@@ -1437,6 +1486,24 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 - A trait mod `damage_while_EFFECTID = 3` adds that much to every blow while an effect of that id is on the user (`AddEffect("surge", ...)`; any effect id, a tick or a one-shot too).
 - `List<ObjectRef> gone = player.Call<List<ObjectRef>>("SlipAway")`, trusted code only: each enemy in the room rolls the sneak notice roll (`/secure/sneak`: the same chance, light and Sneak rank as a creature noticing a sneaker; a creature tagged `boss` always notices); one that does not forgets the character: both leave each other's fight lists, it is back among the creatures that have not noticed them (it may roll again every ten seconds), and the character reads "X loses sight of you." The return is the creatures that forgot. When none is left the character is sneaking and the fight is over for them. (A test fixes the dice with `/secure/sneak` `SetTestRolls("notice:99.9")`.)
 
+**Stances, marks, wards with a hold and forced targets.** All from trusted code, as for a tick; `tests/fight_hooks_test.py` has one of each.
+
+| Call or property | Meaning |
+|---|---|
+| `user.Call<bool>("EndEffectOnMove", id, line)` | ties a running effect to the place: it ends, with the line, when its bearer leaves the room by any way. Call it after each `AddEffect` of that id |
+| `creature.Call<bool>("Provoke", who, seconds)` | the creature fights `who` first for that long, whoever else is there. False for a player's character: nobody chooses a player's target |
+| `user.Call<bool>("PlaceMark", target, id, seconds, steps, "armor=-1;tohit=2;all=1;blows=1")` | a mark on one creature: `armor` for each step, `tohit` points for the one who placed it (`all=1`: for every player), ended by the holder's next blow with `blows=1`. One creature to an id: a new mark moves it. Marks of one id by two holders do not add up |
+| `QueryMarked(id)`, `QueryMarkSteps(id)`, `ClearMark(id)` | what the holder has marked, how many steps, and its end |
+| `bearer.Call<bool>("GrantWard", attacks, seconds, wording, skill, meleeOnly, hold, endLine)` | the ward of `GrantWard`, and: `skill` is told of each refusal (`OnWard(user, attacker, damage)`, with what the blow would have rolled), `meleeOnly` lets blows from a distance through, and `hold` ties the ward to an object in the room (it ends, with the line, when the two part) |
+| `target.Call<bool>("BarAction", "prepare", seconds)` | bars every action that has a Preparation; those without one are still open |
+| `player.Call<string>("SlipOut")` | `SlipAway`, and then out by a random way that is open, unseen; returns the direction, or "" |
+
+On a skill: `NoDodge = true;` (the blow cannot be dodged; it can still miss), `OncePerFight = true;` (once in a fight, and never twice within a minute), and three things to override for an attack that depends on its target: `QueryToHitAgainst(user, target)`, `QueryDamageAgainst(user, target)` and `QueryFactorAgainst(user, target)` (0 keeps the skill's own factor).
+
+`YieldsWord = true;` is for a skill whose command word means something else as well (`snuff` a torch, `value` a sword in a shop). When what follows the word is not a creature in the room, or when anything follows the word of a skill with no target, the word is left to its other meaning.
+
+**Gated exits by a phrase.** The verbs of `GatedExit(direction, path, key, verbs...)` may be phrases (`"open hatch"`, `"climb down"`); "the" is ignored, and a word that is listed only in a phrase answers to that phrase alone. A class's `GateFight` is the line of its gate for somebody in a fight.
+
 **A room's rest speed.** `room.Call<bool>("SetRestBoost", 1.5, 120)` (trusted game code: a skill, an object of `/domains`): for 120 seconds everyone who rests in that room rests 1.5 times faster again (factor above 1 and up to 5; 1 to 3600 seconds). One at a time per room: a weaker factor than the one running is refused (false), an equal one only extends it, a stronger one replaces it. The rest line ("You sit down to rest. The place is restful.") and `score` ("... times as fast (the place is restful: ...") show it. `QueryRestBoost()` and `QueryRestBoostLeft()` read it. Not saved.
 
 **Trait mods that were gaps** (each `Mods["key"] = n;` of a trait, or an effect's mods; all default to nothing).
@@ -1452,6 +1519,8 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
 | `duration_pct_SKILLID` | percent longer for the effects of that skill: a skill writes `Lasting(user, 20)` for each duration it places | `/std/skill`, `QueryScaledDuration` |
 | `cost_less_SKILLID` | a fixed amount off that skill's Endurance and Focus cost (never below 1 for a cost above 0), in use, the check and the list | `/std/living` |
 | `damage_while_EFFECTID` | see above (damage while an effect is on) | `/std/living` |
+| `sure_flee` | above 0, `flee` cannot fail | `/std/adventurer` |
+| `healing_received_pct` | percent more for healing that reaches the bearer (`ScaleHealingFor`) | `/std/living` |
 | `vitality_max_pct`, `endurance_max_pct`, `focus_max_pct` | percent change to that resource's maximum (-20 is a fifth less), applied after the class modifier and the growth by level (and, for Vitality, before the flat bonus of armour); rounded to a whole number, never below 1. When the maximum falls (an effect ends) the current value is cut down to it; when it rises the current value stays as it was. `score` and the prompt show the new maximum at once | `/std/adventurer` |
 | `vitality_regen_pct`, `endurance_regen_pct`, `focus_regen_pct` | percent change to that resource's regeneration, after the class modifier (never below nothing). The Endurance and Focus rates follow the maximum as well, as they always did | `/std/adventurer` |
 

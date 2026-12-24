@@ -1487,6 +1487,8 @@ internal sealed partial class Kernel : IDriverServices
     // ---- Mudlib file access ----
 
     private const int MaxFileBytes = 256 * 1024;
+    private TypeNameIndex? _typeNameIndex;
+    private TypeNameIndex TypeNames => _typeNameIndex ??= new TypeNameIndex(_mudlibRoot, MaxFileBytes);
 
     /// <summary>
     /// Check a mudlib path, ask the master, and map it to the real file system.
@@ -1530,6 +1532,25 @@ internal sealed partial class Kernel : IDriverServices
         if (!file.Exists) return null;
         if (file.Length > MaxFileBytes) throw new MudRuntimeException($"{mudPath} is too large to read ({file.Length} bytes)");
         return File.ReadAllText(fullPath);
+    }
+
+    /// <summary>
+    /// The MudlibTypeNames efun: the type names the mudlib's source declares, outside the directories named (TypeNameIndex). Each
+    /// skipped directory is put to ValidOperation("type-names", caller, path), and "" when none is; it must be a clean path other
+    /// than "/". Runs without ticks: the index is driver work, not mudlib code.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> MudlibTypeNames(ObjectRef caller, string[] skip)
+    {
+        var paths = new List<string>();
+        foreach (var raw in skip ?? Array.Empty<string>())
+        {
+            var (mudPath, _, segments) = ResolveMudlibPath(caller, "type-names", raw ?? "");
+            if (segments.Length == 0) throw new MudRuntimeException("MudlibTypeNames: the whole mudlib cannot be skipped");
+            if (!paths.Contains(mudPath)) paths.Add(mudPath);
+        }
+        if (paths.Count == 0 && !AskMaster(m => m.ValidOperation("type-names", caller, "")))
+            throw new MudRuntimeException($"{caller.Name} may not type-names");
+        return TypeNames.Scan(paths);
     }
 
     /// <summary>

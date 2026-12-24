@@ -33,13 +33,10 @@ public class MazeRoom : Room
             throw new MudRuntimeException($"{virtualPath} is not a cell of a maze");
 
         ResetSeconds = maze.Call<int>("QueryResetSeconds");
-        ShortDesc = maze.Call<string>("QueryCellShort", cell) ?? "";
-        LongDesc = maze.Call<string>("QueryCellLong", cell) ?? "";
+        ReadShape(maze);
         Light = maze.Call<int>("QueryLight");
         DarkDesc = maze.Call<string>("QueryDarkDesc") ?? "";
         Safe = maze.Call<bool>("QueryCellSafe", cell);
-        foreach (var (direction, path) in maze.Call<Dictionary<string, string>>("QueryCellExits", cell) ?? new Dictionary<string, string>())
-            Exits[direction] = path;
         foreach (var (direction, message) in maze.Call<Dictionary<string, string>>("QueryCellBlocks", cell) ?? new Dictionary<string, string>())
             if (Exits.ContainsKey(direction)) BlockExit(direction, message);
         foreach (var (names, text) in maze.Call<Dictionary<string, string>>("QueryCellDetails", cell) ?? new Dictionary<string, string>())
@@ -56,6 +53,24 @@ public class MazeRoom : Room
         var credits = (maze.Call<string>("QueryCredits") ?? "").Split('\n');
         if (credits.Length == 4 && credits[0] != "") SetCredits(credits[0], credits[1], credits[2], credits[3]);
         maze.Call("RoomLoaded");
+    }
+
+    /// <summary>What the cell's openings decide: the exits, and the text of a cell with none of its own.</summary>
+    private void ReadShape(ObjectRef maze)
+    {
+        ShortDesc = maze.Call<string>("QueryCellShort", cell) ?? "";
+        LongDesc = maze.Call<string>("QueryCellLong", cell) ?? "";
+        Exits.Clear();
+        foreach (var (direction, path) in maze.Call<Dictionary<string, string>>("QueryCellExits", cell) ?? new Dictionary<string, string>())
+            Exits[direction] = path;
+    }
+
+    /// <summary>A generated maze has taken a new shape (Reshape): this room takes its new openings, and keeps everything that is in it. Only its own maze may say so.</summary>
+    public void TakeShape()
+    {
+        var caller = PreviousObject();
+        if (mazePath == "" || caller == null || caller.IsClone || caller.Name != mazePath) return;
+        ReadShape(caller);
     }
 
     /// <summary>The maze file's directory, not the room's own (which is named after the maze and holds no files).</summary>

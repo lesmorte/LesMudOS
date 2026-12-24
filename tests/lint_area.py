@@ -961,13 +961,27 @@ def named_args(toks, k):
     return [(a[0][1], a[2:]) if len(a) >= 3 and a[0][0] == "id" and is_op(a[1], ":") else (None, a) for a in args]
 
 
+def whole_number(arg):
+    """The value of an argument that is a plain whole number (a minus sign allowed), or None."""
+    sign = 1
+    if len(arg) == 2 and is_op(arg[0], "-"):
+        sign, arg = -1, arg[1:]
+    return sign * int(arg[0][1]) if len(arg) == 1 and arg[0][0] == "num" and arg[0][1].isdigit() else None
+
+
 class MazeDef:
-    """What a maze file says, read from its tokens: levels, links, cells' marks, spawns. errors holds the mistakes that stop it loading."""
+    """What a maze file says, read from its tokens: levels, links, cells' marks, spawns. errors holds the mistakes that stop it loading.
+
+    A generated maze (Generate in place of Level) is stood for by a grid of its size with every wall inside it open. Whatever its seed and
+    its date, the real one has every cell, joins them all both ways and opens where its links are, so what is checked here (the links, the
+    cells named, the ways to and from real rooms, reach) comes out the same for every shape it can take."""
 
     def __init__(self, src):
         self.path = src.path
         self.levels, self.links, self.notes, self.spawns, self.wanderers, self.kinds = [], [], {}, [], [], []
         self.errors = []
+        self.plan = None       # Generate's rows, cols, levels and seed
+        self.extras = []       # the calls of Braid and Reshape, as (name, number)
         toks = src.toks
         k = 0
         while k < len(toks):
@@ -990,6 +1004,14 @@ class MazeDef:
                             row.append(0)
                     rows.append(row)
                 self.levels.append(rows)
+            elif top and t[1] == "Generate":
+                if self.plan is not None:
+                    self.errors.append("Generate is called twice")
+                self.plan = self._numbers("Generate", named_args(toks, k), {"rows": None, "cols": None, "levels": 1, "seed": 1})
+            elif top and t[1] == "Braid":
+                self.extras.append(("Braid", self._numbers("Braid", named_args(toks, k), {"percent": None})["percent"]))
+            elif top and t[1] == "Reshape":
+                self.extras.append(("Reshape", self._numbers("Reshape", named_args(toks, k), {"days": 1})["days"]))
             elif top and t[1] in ("Entrance", "Exit"):
                 args = named_args(toks, k)
                 named = {label: literal(arg) for label, arg in args if label}
@@ -1030,7 +1052,62 @@ class MazeDef:
                     self.kinds.append(literal(args[0][1]).lower())
             k += 1
         self.cells = {}
+        self._generated()
         self._structure()
+
+    def _numbers(self, call, args, values):
+        """The whole-number arguments of a call, over their defaults (None: the call must give it)."""
+        values = dict(values)
+        order = [n for n in values if n not in [label for label, _ in args]]
+        for label, arg in args:
+            name = label or (order.pop(0) if order else None)
+            if name not in values:
+                self.errors.append(f"{call} has an argument it does not take")
+                continue
+            values[name] = whole_number(arg)
+            if values[name] is None:
+                self.errors.append(f"{call}: {name} is not a plain whole number")
+                values[name] = 1
+        for name in [n for n, v in values.items() if v is None]:
+            self.errors.append(f"{call} gives no {name}")
+            values[name] = 1
+        return values
+
+    def _generated(self):
+        """The mistakes in Generate, Braid and Reshape, and the open grid that stands for a generated maze."""
+        e = self.errors
+        for call, n in self.extras:
+            if self.plan is None:
+                e.append(f"{call} is only for a maze made with Generate")
+            elif call == "Braid" and not 0 <= n <= 100:
+                e.append(f"Braid({n}) is not a percentage from 0 to 100")
+            elif call == "Reshape" and n < 1:
+                e.append(f"Reshape({n}): the days are at least 1")
+        if self.plan is None:
+            return
+        rows, cols, levels = self.plan["rows"], self.plan["cols"], self.plan["levels"]
+        if self.levels:
+            e.append("a maze has Level or Generate, not both")
+        if not (1 <= rows <= 30 and 1 <= cols <= 30):
+            e.append(f"Generate: {rows} by {cols} is not a size from 1 by 1 to 30 by 30")
+        if not 1 <= levels <= 9:
+            e.append(f"Generate: {levels} is not a number of levels from 1 to 9")
+        for cid, note in self.notes.items():
+            if note["oneway"] or note["block"]:
+                e.append(f'Cell("{cid}"): OneWay and Block need a drawn maze (a generated one may have no such opening)')
+        if e:
+            self.levels = [[[0]]]  # nothing to read: its errors are reported, and it has no cells
+            return
+        def inside(l, r, c):
+            return 0 <= l < levels and 0 <= r < rows and 0 <= c < cols
+        self.levels = [[[sum(bit for _n, bit, (dl, dr, dc) in MAZE_DIRS if inside(l + dl, r + dr, c + dc))
+                         for c in range(cols)] for r in range(rows)] for l in range(levels)]
+        self.rows, self.cols = rows, cols
+        for _kind, cid, d, _room in self.links:
+            pos = self.parse(cid)
+            for name, bit, (dl, dr, dc) in MAZE_DIRS:
+                if pos and name == d and not inside(pos[0] + dl, pos[1] + dr, pos[2] + dc):
+                    self.levels[pos[0]][pos[1]][pos[2]] |= bit
 
     def cell_id(self, l, r, c):
         return (f"l{l + 1}" if len(self.levels) > 1 else "") + f"r{r + 1}c{c + 1}"

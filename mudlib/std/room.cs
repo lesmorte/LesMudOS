@@ -183,7 +183,7 @@ public abstract class Room : MudObject
 
     /// <summary>
     /// An exit that exists only for a character the register of hidden classes admits (the gate key names the class, opaquely). verbs are
-    /// the words that open it (the direction is always one). The class's own lines are printed; this file holds none of them.
+    /// the words that open it (the direction is always one); a word may be a phrase ("open hatch", "climb down"). The class's own lines are printed; this file holds none of them.
     /// </summary>
     protected void GatedExit(string direction, string destination, string gateKey, params string[] verbs)
         => gates[direction] = (destination, gateKey, verbs.Append(direction).Distinct().ToArray());
@@ -200,13 +200,18 @@ public abstract class Room : MudObject
         var who = ThisPlayer();
         var verb = QueryVerb();
         if (who == null) return false;
-        var gate = gates.FirstOrDefault(g => g.Value.Verbs.Contains(verb));
+        var phrase = verb + " " + string.Join(" ", args.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w != "the"));
+        var gate = gates.FirstOrDefault(g => g.Value.Verbs.Contains(verb) || g.Value.Verbs.Contains(phrase));
         if (gate.Key == null || !GateAdmits(who, gate.Value.Key)) return false;
-        if (verb == "open" && args.Trim() != "" && !(Names("door,inner door,the door,the inner door").Contains(args.Trim().ToLowerInvariant()))) return false;
-        if (verb == "knock" && args.Trim() != "" && !(Names("door,inner door,on door,on the door,on the inner door,at the door").Contains(args.Trim().ToLowerInvariant()))) return false;
+        // A gate that lists phrases for a verb ("open hatch") answers to those alone with that verb, and to the bare verb only if it lists it too.
+        var phrased = gate.Value.Verbs.Any(v => v.StartsWith(verb + " ", StringComparison.Ordinal));
+        if (phrased && args.Trim() != "" && !gate.Value.Verbs.Contains(phrase)) return false;
+        if (!phrased && verb == "open" && args.Trim() != "" && !(Names("door,inner door,the door,the inner door").Contains(args.Trim().ToLowerInvariant()))) return false;
+        if (!phrased && verb == "knock" && args.Trim() != "" && !(Names("door,inner door,on door,on the door,on the inner door,at the door").Contains(args.Trim().ToLowerInvariant()))) return false;
         if (who.Call<bool>("QueryInCombat"))
         {
-            TellObject(who, "You are in the middle of a fight and cannot just walk away. Try {cmd}flee{/} (or {cmd}flee{/} DIRECTION).\n");
+            var refused = LoadObject("/secure/hidden").Call<string>("GateLine", who, gate.Value.Key, "fight") ?? "";
+            TellObject(who, (refused != "" ? refused : "You are in the middle of a fight and cannot just walk away. Try {cmd}flee{/} (or {cmd}flee{/} DIRECTION).") + "\n");
             return true;
         }
         var register = LoadObject("/secure/hidden");
@@ -729,7 +734,7 @@ public abstract class Room : MudObject
         try { LoadObject("/secure/population").Call("PlayerIn"); }
         catch (MudRuntimeException) { }
         var bound = new HashSet<string>();
-        foreach (var gate in gates.Values) foreach (var verb in gate.Verbs) if (bound.Add(verb)) AddAction(verb, GateVerb);
+        foreach (var gate in gates.Values) foreach (var verb in gate.Verbs.Select(v => v.Split(' ')[0])) if (bound.Add(verb)) AddAction(verb, GateVerb);
         foreach (var direction in Exits.Keys.Concat(locks.Keys).Concat(hidden.Keys).Distinct().ToList())
         {
             AddAction(direction, GoExit);
@@ -1178,7 +1183,9 @@ public abstract class Room : MudObject
     private string ExitNote(string direction, ObjectRef viewer)
     {
         var where = "unexplored";
-        try { where = LoadObject(Exits.GetValueOrDefault(direction) ?? hidden[direction].Path).Call<string>("Short") ?? where; }
+        // A gated way is in neither list of exits; only a viewer it admits is ever shown it.
+        var path = Exits.GetValueOrDefault(direction) ?? (hidden.TryGetValue(direction, out var secret) ? secret.Path : gates[direction].Path);
+        try { where = LoadObject(path).Call<string>("Short") ?? where; }
         catch (MudRuntimeException) { }
         return $" (to {where}{(locks.ContainsKey(direction) && !CanUseExit(viewer, direction) ? ", locked" : "")})";
     }
