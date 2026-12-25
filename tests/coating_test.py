@@ -163,7 +163,9 @@ def main():
     run.write("/crafting/ct_tables", TABLES)
     run.write("/recipes/ct_set", SET)
     quiet = "Armor = -100; NoRecovery = true;"
-    for name, src in (("keeper", KEEPER), ("knife", KNIFE), ("oil", OIL), ("kit", KIT), ("reed", stuff("CtReed", "reed")), ("sac", stuff("CtSac", "sac")), ("cleaver", CLEAVER), ("probe", PROBE),
+    for name, src in (("keeper", KEEPER), ("knife", KNIFE), ("oil", OIL), ("kit", KIT), ("reed", stuff("CtReed", "reed")), ("sac", stuff("CtSac", "sac")), ("cleaver", CLEAVER),
+                      ("axe", CLEAVER.replace("CtCleaver", "CtAxe").replace("meat cleaver", "butcher's cleaver").replace("cleaver\"", "axe\"", 3)),  # the tool a game may ask for instead
+                      ("probe", PROBE),
                       ("dummy", k.monster("CtDummy", "dummy", vitality=5000, extra=quiet, body=FEEL)),
                       ("raver", k.monster("CtRaver", "raver", vitality=5000, extra="Armor = -100; ToHit = 100; BaseReaction = 0.5;", body=FEEL)),
                       ("viper", k.monster("CtViper", "viper", vitality=10, extra="Armor = -100;", body='    public string Meat { get; set; } = "viper";\n'))):
@@ -174,7 +176,7 @@ def main():
             w.command(f"clone {D}{what}")
         w.command("drop probe")
         w.command("get probe")
-        for what in ("knife", "oil", "kit", "reed", "reed", "reed", "reed", "cleaver"):
+        for what in ("knife", "oil", "kit", "reed", "reed", "reed", "reed", "cleaver", "axe"):
             w.command("ct give " + what)
 
         # ---- a coating, and an item's own verb ----
