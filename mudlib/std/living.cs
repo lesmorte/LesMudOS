@@ -2744,6 +2744,7 @@ public abstract class Living : Thing
         if (Dead) return "You are in no state to do that.";
         if (SkillWaitRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } waiting) return waiting;
         if (QueryBarLeft(skill.Call<string>("QueryId") ?? "") is > 0 and var barred) return $"You cannot use {skill.Call<string>("QueryTitle") ?? "that"} for {barred} more second{(barred == 1 ? "" : "s")}.";
+        if (QueryBarLeft(skill.Call<bool>("QueryIsAttack") ? "attack" : "skill") is > 0 and var kept) return $"You cannot use {skill.Call<string>("QueryTitle") ?? "that"} for {kept} more second{(kept == 1 ? "" : "s")}.";
         if (skill.Call<double>("QueryPreparation") > 0 && QueryBarLeft("prepare") is > 0 and var unready) return $"You cannot prepare {skill.Call<string>("QueryTitle") ?? "that"} for {unready} more second{(unready == 1 ? "" : "s")}.";
         var once = skill.Call<bool>("QueryOncePerFight");
         if (once && FightUseRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } used) return used;
@@ -2891,6 +2892,11 @@ public abstract class Living : Thing
             Id = "use", Name = "Use " + (item.Call<string>("Short") ?? "item"), Kind = "use",
             Recovery = item.Call<double>("QueryRecovery"), Item = item,
         };
+        if (BarLeftOn(action) is > 0 and var barred)
+        {
+            Tell($"You cannot use anything for {barred} more second{(barred == 1 ? "" : "s")}.\n");
+            return;
+        }
         if (QueryReady())
         {
             queued = null;

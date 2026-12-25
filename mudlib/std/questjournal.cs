@@ -100,7 +100,7 @@ public abstract class QuestJournal : Living
     private static bool ValidId(string id)
     {
         if (id.Length == 0 || id.Length > 48) return false;
-        foreach (var c in id) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+        foreach (var c in id) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) return false;
         return true;
     }
 

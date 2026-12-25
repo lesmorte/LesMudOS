@@ -145,6 +145,8 @@ public class CtProbe : Thing
             case "teach": Write("TAUGHT " + LoadObject("/secure/crafting").Call<string>("Teach", me, "draught") + "\\n"); break;
             case "rule": LoadObject("/domains/sktest/keeper").Call("Set", w[1], int.Parse(w[2]), int.Parse(w[3])); break;
             case "foes": Write("FOES " + Of(w[1]).Call<int>("QueryEnemiesHere") + "\\n"); break;
+            case "bar": Write("BARRED " + me.Call<bool>("BarAction", w[1], int.Parse(w[2])) + "\\n"); break;
+            case "quest": me.Call("SetQuest", w[1], 1, "The Dotted Quest", ""); break;
             case "slay": Of(w[1]).Call("TakeDamage", 9999, me); break;
         }
         Write("CT done\\n");
@@ -202,6 +204,12 @@ def main():
         t.quiet(w, 1.0)
         w.command("ct hurt 12")
         check("healing is whole", w.command("ct heal 4"), "HEALED 4")
+        w.command("ct give oil")
+        w.command("ct bar use 30")
+        check("a character barred from use keeps the item", w.command("spread knife"), "You cannot use anything for")
+        w.command("ct bar use 0")
+        w.command("ct quest area.dotted")
+        check("a quest id may have a dot", w.command("quests"), "The Dotted Quest")
         w.command("ct mod me vitality_gain_pct=-50")
         check("healing is halved", w.command("ct heal 4"), "HEALED 2")
         w.command("ct mod me vitality_gain_pct=-100")
@@ -225,7 +233,7 @@ def main():
         check("and recipe says so", w.command("recipe draught"), "Not yet: No,_not_you.")
         w.command("ct rule _ 0 2")
         check("a carried station serves, with the overseer's extra units", w.command("brew draught") + t.quiet(w, 8.0), "CRAFTED draught a small kit True", "using")
-        check("one reed was used for them", w.command("inventory"), "a reed (x3)", "a sac (x")
+        check("one reed was used for them", w.command("inventory"), "a reed (x3)", " sac")
         w.command("ct rule _ 95 0")
         check("recipe shows the risk", w.command("recipe draught"), "95 in 100")
         text = "".join(w.command("brew draught") + t.quiet(w, 8.0) for _ in range(3))
