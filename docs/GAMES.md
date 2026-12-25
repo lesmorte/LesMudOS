@@ -66,6 +66,7 @@ public class WorldConfig : World
 | `WorkroomTemplate` | `/std/workroom_template.txt` (neutral) | the text file a wizard's workroom is made from, once (`/std/player`; BUILDING.md, "Your workroom"): `$NAME$` the wizard's name, `$HOME$` their home, `$OUT$` the start room |
 | `XpTable`, `XpTableVersion`, `PreviousXpTable`, `XpRescaleText` | empty (the engine's table), 1, empty, a plain line | the experience needed for each level, and the one rescale of existing characters (below) |
 | `LevelHeal` | `"full"` | what reaching a level does to Vitality: `"full"` or `"next_half"` (below) |
+| `DiscoveryXpShare` | 0 (off) | experience for discoveries: the most one may pay, as a share of what the character's present level costs (below) |
 
 ### A world's own levels
 
@@ -80,6 +81,12 @@ PreviousXpTable = new int[] { 100, 300, 600, 1000, 5400, 12000, 21700, 34100, 49
 A character saves the version their experience was last reckoned under (a save from before versions counts as 0). At login, if that is lower than `XpTableVersion` and `PreviousXpTable` is given, the character keeps their level and the same share of the way to the next one on the new table: the new experience is the new floor of their level plus the share of the new span, where the share is the old experience's place between the old floors. Each floor is multiplied by the character's own experience modifier, the result is rounded half away from zero, and it is kept inside the level, so nobody gains or loses a level. A level whose two floors are the same in both tables is left alone, as is a character with no experience. The character is told `XpRescaleText` once, and the version is saved, so it never happens twice; a character made under the current version is only marked. With no `PreviousXpTable` nobody is rescaled.
 
 `LevelHeal = "next_half"` changes what a level does to Vitality, after the maximum has risen: below half the new maximum it becomes half, rounded up; at or above half it becomes the maximum. It is applied once for each award of experience, after the last level gained, even if the award gives several. Endurance and Focus are not touched (as with `"full"`). The level-up message then says "You feel stronger, and your wounds trouble you less." where `"full"` says "fully healed". Test it with `tests/world_levels_test.py`.
+
+### Experience for discoveries
+
+An event type of the catalogue (`/events/GROUP.cs`) may carry `xp=N`. The event service then pays N experience to each character it credits, once for each subject (a place, a recipe), when the world sets `DiscoveryXpShare`. The payment is never more than that share of what the character's present level costs: with `0.05`, a level that takes 400 experience caps it at 20. `xp` cannot be combined with `once=no`. Characters credited before the field was added are not paid afterwards, and wizards are paid nothing.
+
+The crafting daemon reports `craft.first_make` (subject: the recipe's id) at every successful craft if the catalogue has that event type; a type named for the recipe's discovery level, such as `craft.first_make_rare`, is used instead where there is one.
 
 A new setting is a field of `/std/world` with a neutral default and a `Query` method (read-only by name, so sandbox code may read it too), read through `/secure/world`; a world that does not set it keeps working. Tests change settings in their temporary mudlib with `smoke_test.set_world(mudlib, StartRoom="...")`, and `smoke_test.use_town(mudlib)` makes the demo Town the world of an engine suite whatever game the tree holds.
 
