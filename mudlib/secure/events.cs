@@ -53,7 +53,7 @@ public class EventService : MudObject
         public decimal Mult = 1m;
         public bool First, Milestone, Discovery, RepeatSame;
         public bool Once = true;
-        public int Renown, RenownFirst, AggStep;
+        public int Renown, RenownFirst, AggStep, Xp;
         public string AggOf = "", AggSubject = "";
     }
 
@@ -174,6 +174,10 @@ public class EventService : MudObject
                 case "discovery": d.Discovery = v == "yes"; break;
                 case "renown": d.Renown = int.TryParse(v, out var r) ? r : 0; break;
                 case "renown_first": d.RenownFirst = int.TryParse(v, out var rf) ? rf : 0; break;
+                case "xp":
+                    if (int.TryParse(v, out var x) && x > 0) d.Xp = x;
+                    else { catalogueErrors.Add($"{d.Id}: xp needs a whole number above 0, not '{v}'"); bad = true; }
+                    break;
                 case "aggregate_of": d.AggOf = v; break;
                 case "aggregate_subject": d.AggSubject = v; break;
                 case "aggregate_step": d.AggStep = int.TryParse(v, out var st) ? st : 0; break;
@@ -182,6 +186,7 @@ public class EventService : MudObject
         }
         if (d.Id == "" || !d.Id.StartsWith(prefix + ".")) { catalogueErrors.Add($"{prefix}: id '{d.Id}' does not belong to this group"); return null; }
         if (d.Category < 0 || d.Impact < 0 || d.Rarity < 0 || d.Persistence < 0) bad = true;
+        if (d.Xp > 0 && !d.Once) { catalogueErrors.Add(d.Id + ": xp is paid once for each subject, so it cannot be used with once=no"); bad = true; }
         if (d.AggOf != "" && d.AggStep <= 0) { catalogueErrors.Add(d.Id + ": aggregate needs aggregate_step"); bad = true; }
         if (!Categories.Contains(d.Chron)) { catalogueErrors.Add($"{d.Id}: unknown Chronicle category '{d.Chron}'"); bad = true; }
         return bad ? null : d;
@@ -212,6 +217,9 @@ public class EventService : MudObject
         LoadGroup(id.Substring(0, dot));
         return cache.GetValueOrDefault(id);
     }
+
+    /// <summary>Whether the catalogue has this event type: a daemon asks before it reports something that a game may choose not to record.</summary>
+    public bool QueryDefined(string eventId) => Find(eventId ?? "") != null;
 
     /// <summary>Forget the loaded catalogue so that changed files are read again. Trusted callers only.</summary>
     public bool ReloadCatalogue()
@@ -513,6 +521,7 @@ public class EventService : MudObject
             if (entryId > 0) Later(p, $"The Chronicle will remember it: {headline.Replace("{", "{{")}." + (award > 0 ? $" (Renown +{award})" : "") + "\n");
             if (award > 0) Announce(p, ledger.Call<List<string>>("Award", nm, award, d.Id), room, depth);
             if (d.Discovery) CheckRegions(p, nm, d.Id + "|" + subject);
+            if (d.Xp > 0) PayExperience(p, d.Xp);
         }
 
         if (cls == 0) CountRoutine(d, subject, region, area);
@@ -525,6 +534,20 @@ public class EventService : MudObject
     /// first, and the news comes under it (as "has noticed you!" does).
     /// </summary>
     private void Later(ObjectRef player, string message) => CallOut(() => TellObject(player, message), 0);
+
+    /// <summary>
+    /// The experience of an event type with xp=N: N, but never more than the world's share of what the character's present level costs
+    /// (DiscoveryXpShare; 0, the default, pays nothing). A character is credited once for each subject, so it is paid once.
+    /// </summary>
+    private void PayExperience(ObjectRef player, int amount)
+    {
+        var share = LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<double>("QueryDiscoveryXpShare");
+        if (share <= 0) return;
+        var level = player.Call<int>("QueryLevel");
+        var cost = player.Call<int>("QueryXpForLevel", level + 1) - player.Call<int>("QueryXpForLevel", level);
+        var pay = Math.Min(amount, Math.Max(1, (int)Math.Floor(cost * share + 0.000001)));
+        CallOut(() => { if (player.IsAlive) player.Call("AddXp", pay); }, 0); // under the news, as in Later
+    }
 
     /// <summary>Tell a player what their Renown just earned them, and raise the events for the tiers reached.</summary>
     private void Announce(ObjectRef player, List<string>? changes, ObjectRef? room, int depth)

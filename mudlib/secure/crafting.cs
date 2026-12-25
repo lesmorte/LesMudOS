@@ -1694,7 +1694,25 @@ public class CraftingDaemon : Thing
         var room = Environment(who);
         if (room != null) TellRoom(room, $"{who.Call<string>("QueryName")} makes {OutputName(r, count, quality)}.\n", who);
         overseer?.Call("Crafted", who, r.Id, station, true);
+        ReportFirstMake(who, r);
         return true;
+    }
+
+    /// <summary>
+    /// A craft succeeded: "craft.first_make_LEVEL" (LEVEL the recipe's discovery level: rare, secret ...) if the game's catalogue has it, else
+    /// "craft.first_make" if it has that, else nothing. The event service credits a character once for each recipe, so every craft may report.
+    /// </summary>
+    private void ReportFirstMake(ObjectRef who, Recipe r)
+    {
+        if (who.Call<int>("QueryWizLevel") > 0) return; // wizards make no history, and need not be told so at every craft
+        try
+        {
+            var events = LoadObject("/secure/events");
+            var id = events.Call<bool>("QueryDefined", "craft.first_make_" + r.Discovery) ? "craft.first_make_" + r.Discovery : "craft.first_make";
+            if (!events.Call<bool>("QueryDefined", id)) return;
+            events.Call<string>("Report", id, who, new List<ObjectRef> { who }, Environment(who), r.Id, new Dictionary<string, string> { ["name"] = r.Name });
+        }
+        catch (MudRuntimeException) { }
     }
 
     private void ReportDiscovery(ObjectRef who, Recipe r)
