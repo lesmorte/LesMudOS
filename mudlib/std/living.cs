@@ -556,6 +556,9 @@ public abstract class Living : Thing
     public int Heal(int amount)
     {
         if (Dead || amount <= 0) return 0;
+        // The mod vitality_gain_pct (an effect or a trait): how much more, or less, of any Vitality given back stays. At -100 none does.
+        if (QueryMod("vitality_gain_pct") is var gain && Math.Abs(gain) > 0.0001) amount = (int)Math.Round(amount * Math.Max(0, 1 + gain / 100.0), MidpointRounding.AwayFromZero);
+        if (amount <= 0) return 0;
         var before = Vitality;
         Vitality = before + amount;
         ForgetDamageIfRecovered();
@@ -572,7 +575,7 @@ public abstract class Living : Thing
     /// </summary>
     public void TakeDamage(int amount, ObjectRef? from) => TakeDamage(amount, from, "");
 
-    /// <summary>As above, naming the damage's kind (an element: "fire", "frost", "shock", "holy" or "shadow"; see ApplyDamage).</summary>
+    /// <summary>As above, naming the damage's kind (an element: "fire", "frost", "shock", "holy", "shadow" or "poison"; see ApplyDamage).</summary>
     public void TakeDamage(int amount, ObjectRef? from, string kind)
     {
         if (Dead) return;
@@ -600,7 +603,7 @@ public abstract class Living : Thing
     public string QueryLastDamageKind() => lastDamageKind;
 
     /// <summary>
-    /// The damage's kind as the target may see it: a name of the element family ("fire", "frost", "shock", "holy", "shadow") or of the physical damage family
+    /// The damage's kind as the target may see it: a name of the element family ("fire", "frost", "shock", "holy", "shadow", "poison") or of the physical damage family
     /// ("blunt", "slashing", "piercing") of /secure/tags; anything else is read as "" (a kind is never a free word). It changes nothing about the damage: no creature
     /// has a weakness or a resistance to an element. The target's code sees it in OnDamaged and in QueryLastDamageKind.
     /// </summary>
@@ -1128,11 +1131,11 @@ public abstract class Living : Thing
         return amount;
     }
 
-    /// <summary>The active effects with their remaining seconds, for score: "Blessing (42 s)".</summary>
+    /// <summary>The active effects with their remaining seconds, for score: "Blessing (42 s)". One with no name (the second half of another) is left out.</summary>
     public List<string> QueryEffectLines()
     {
         var now = TimeMs();
-        return LiveEffects().Select(e => $"{e.Name} ({Math.Max(0, (e.Until - now + 999) / 1000)} s)").ToList();
+        return LiveEffects().Where(e => e.Name != "").Select(e => $"{e.Name} ({Math.Max(0, (e.Until - now + 999) / 1000)} s)").ToList();
     }
 
     private string EffectsStat()
@@ -1783,6 +1786,11 @@ public abstract class Living : Thing
             return;
         }
         var present = target != null && target.IsAlive && !target.Call<bool>("IsDead") && (Environment(target) == room || Environment(target) == Self);
+        if (action.Kind == "attack" && present && action.MaxTargets <= 1 && StrayTarget(target!) is { } stray)
+        {
+            StrayBlow(stray, action);
+            return;
+        }
         if (action.Kind == "attack")
         {
             if (!present)
@@ -1837,6 +1845,50 @@ public abstract class Living : Thing
         }
         else Special(action, present ? target : null);
         if (!Dead && Self.IsAlive) PruneEnemies();
+    }
+
+    // ---- A blow gone astray (the mod misdirect) ----
+
+    /// <summary>
+    /// The mod misdirect (a percentage, from an effect): the chance that this creature's single-target attack is aimed at another creature in the room
+    /// instead, its own friends included. Returns that creature, or null: no such mod, the roll kept the aim, or there is nobody else it could strike
+    /// (CanFight: no Safe room, no protected or peaceful creature, no player for a player).
+    /// </summary>
+    private ObjectRef? StrayTarget(ObjectRef aimedAt)
+    {
+        var chance = QueryMod("misdirect");
+        var room = Environment();
+        if (chance <= 0 || room == null || !RollPercent(chance)) return null;
+        var others = AllInventory(room).Where(e => e != Self && e != aimedAt && e.IsAlive && e.Call<bool>("IsCreature") && CanFight(e) == null).ToList();
+        return others.Count == 0 ? null : others[Random(others.Count)];
+    }
+
+    /// <summary>One attack on somebody it was not meant for. It starts no fight: two creatures that were not enemies before it are not enemies after it.</summary>
+    private void StrayBlow(ObjectRef stray, CombatAction action)
+    {
+        var room = Environment();
+        if (room == null) return;
+        var strangers = !enemies.Contains(stray);
+        TellRoom(room, $"{Cap(QueryLabel())} lashes out at the wrong target!\n", Self);
+        Tell("You lash out at the wrong target!\n");
+        for (var blow = 0; blow < Math.Max(1, action.Hits); blow++)
+        {
+            if (Dead || !Self.IsAlive || !stray.IsAlive || stray.Call<bool>("IsDead") || Environment(stray) != room) break;
+            Attack(stray, action);
+        }
+        if (strangers && !IsPlayerCharacter() && stray.IsAlive && !stray.Call<bool>("IsPlayerCharacter"))
+        {
+            enemies.Remove(stray);
+            stray.Call("ForgiveStray", Self);
+        }
+        if (!Dead && Self.IsAlive) PruneEnemies();
+    }
+
+    /// <summary>A creature whose blow went astray asks the creature it struck to think no more of it. Only between creatures, and only the one that struck may ask.</summary>
+    public void ForgiveStray(ObjectRef by)
+    {
+        if (PreviousObject() != by || by == Self || IsPlayerCharacter() || by.Call<bool>("IsPlayerCharacter")) return;
+        enemies.Remove(by);
     }
 
     private string strikingSkill = "";
@@ -2058,6 +2110,8 @@ public abstract class Living : Thing
         target.Call("FinishDamage", Self);
         if (target.IsAlive && !target.Call<bool>("IsDead")) target.Call("SpoilPreparation", Self); // a shot being aimed at this moment is spoiled
         if (glancing <= 0) action.Skill?.Call("OnHit", Self, target, damage);
+        // The weapon's own word on a blow that landed (a coating on the blade, say). Told of a killing blow too: the target may be dead or gone.
+        if (glancing <= 0 && !Dead && Self.IsAlive) UsedWeapon()?.Call("BlowLanded", Self, target, applied);
         // A trait of the defender: a blow it blocked staggers the attacker.
         if (blocked && target.IsAlive && !target.Call<bool>("IsDead") && !Dead && target.Call<double>("QueryMod", "block_stagger") is > 0 and var shove)
         {
@@ -2690,6 +2744,7 @@ public abstract class Living : Thing
         if (Dead) return "You are in no state to do that.";
         if (SkillWaitRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } waiting) return waiting;
         if (QueryBarLeft(skill.Call<string>("QueryId") ?? "") is > 0 and var barred) return $"You cannot use {skill.Call<string>("QueryTitle") ?? "that"} for {barred} more second{(barred == 1 ? "" : "s")}.";
+        if (QueryBarLeft(skill.Call<bool>("QueryIsAttack") ? "attack" : "skill") is > 0 and var kept) return $"You cannot use {skill.Call<string>("QueryTitle") ?? "that"} for {kept} more second{(kept == 1 ? "" : "s")}.";
         if (skill.Call<double>("QueryPreparation") > 0 && QueryBarLeft("prepare") is > 0 and var unready) return $"You cannot prepare {skill.Call<string>("QueryTitle") ?? "that"} for {unready} more second{(unready == 1 ? "" : "s")}.";
         var once = skill.Call<bool>("QueryOncePerFight");
         if (once && FightUseRefusal(skill.Call<string>("QueryId") ?? "", skill.Call<string>("QueryTitle") ?? "that") is { } used) return used;
@@ -2837,6 +2892,11 @@ public abstract class Living : Thing
             Id = "use", Name = "Use " + (item.Call<string>("Short") ?? "item"), Kind = "use",
             Recovery = item.Call<double>("QueryRecovery"), Item = item,
         };
+        if (BarLeftOn(action) is > 0 and var barred)
+        {
+            Tell($"You cannot use anything for {barred} more second{(barred == 1 ? "" : "s")}.\n");
+            return;
+        }
         if (QueryReady())
         {
             queued = null;
@@ -2850,6 +2910,22 @@ public abstract class Living : Thing
              (replaced ? ", instead of what you had planned" : "") + ". ({cmd}stop{/} cancels.)\n");
         Kick();
     }
+
+    /// <summary>
+    /// An item's own verb, put on the clock like eat and drink: the item, carried by this creature, asks during that creature's command, and its Consume(user) is
+    /// called when the action resolves (at once if ready, else at the next Ready Time in place of an attack). Its QueryRecovery is paid; QueryUseVerb is the
+    /// word in "You will ... as soon as you can". Only the item itself may ask. True if it was begun or queued.
+    /// </summary>
+    public bool UseCarried(ObjectRef item)
+    {
+        if (Dead || item == null || !item.IsAlive || PreviousObject() != item || Environment(item) != Self || ThisPlayer() != Self) return false;
+        BeforeCarriedUse();
+        UseAsAction(item);
+        return true;
+    }
+
+    /// <summary>Called before an item's own verb begins: a player who was resting gets up.</summary>
+    protected virtual void BeforeCarriedUse() { }
 
     /// <summary>
     /// Do any action on the clock (its Kind is handled in Special, as for a builder's own kind): at once if ready, otherwise queued

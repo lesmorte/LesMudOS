@@ -1527,6 +1527,8 @@ public abstract class Adventurer : QuestJournal
         restBeats = 0;
     }
 
+    protected override void BeforeCarriedUse() => LeaveRest();
+
     /// <summary>Whatever the character does that is not looking or talking gets them up.</summary>
     protected void LeaveRest()
     {
@@ -2760,6 +2762,8 @@ public abstract class Adventurer : QuestJournal
         var gear = new List<string>();
         foreach (var slot in new[] { "weapon", "shield", "body", "head", "trinket" })
             if (QueryEquipped(slot) is { } item) gear.Add($"{slot}: {item.Call<string>("Short")}");
+        foreach (var item in QueryEquipment()) // and whatever is worn in a place of a game's own (a belt, a cloak)
+            if (item.Call<string>("QuerySlot") is { } own && own is not ("weapon" or "shield" or "body" or "head" or "trinket")) gear.Add($"{own}: {item.Call<string>("Short")}");
         text.Append(sheet.Call<string>("Wrap", gear.Count == 0 ? "You have nothing equipped." : "Equipment: " + string.Join(", ", gear)));
         text.Append(sheet.Call<string>("Wrap", QuestLog()));
         if (WaitingForks().Count > 0) text.Append(sheet.Call<string>("Wrap", "A choice is waiting for you: {cmd}choices{/}."));
@@ -3025,7 +3029,7 @@ public abstract class Adventurer : QuestJournal
     // action's "skill" is the daemon, so the clock calls the daemon's Resolve). Only the daemon may change what is kept here.
 
     private const string CraftDaemon = "/secure/crafting";
-    private static readonly string[] CraftVerbs = { "skin", "bleed", "butcher", "harvest", "mine", "craft", "combine", "recipes", "recipe", "proficiencies" };
+    private static readonly string[] CraftVerbs = { "skin", "bleed", "butcher", "harvest", "mine", "craft", "brew", "combine", "recipes", "recipe", "proficiencies" };
 
     /// <summary>Proficiency id to its value in tenths of a point (0 to 1000). Ids are those of the crafting data.</summary>
     [Saved] private Dictionary<string, int> craftProficiencies = new();
