@@ -47,6 +47,7 @@ public class CraftingDaemon : Thing
     {
         public string Id = "", Name = "", Station = "", Proficiency = "", Difficulty = "", Output = "", Discovery = "", Description = "", Source = "", Overseer = "";
         public int Work, Count = 1, Order, Specificity;
+        public bool ByName;
         public List<Slot> Slots = new();
         public string Key = "";
     }
@@ -377,6 +378,7 @@ public class CraftingDaemon : Thing
             Proficiency = e.GetValueOrDefault("proficiency") ?? "", Difficulty = (e.GetValueOrDefault("difficulty") ?? "").ToLowerInvariant(),
             Output = (e.GetValueOrDefault("output") ?? "").Trim(), Count = Int(e, "count", 1), Discovery = (e.GetValueOrDefault("discovery") ?? "").ToLowerInvariant(),
             Description = e.GetValueOrDefault("description") ?? "", Source = source, Order = Int(e, "order"), Overseer = (e.GetValueOrDefault("overseer") ?? "").Trim(),
+            ByName = (e.GetValueOrDefault("by_name") ?? "") == "1",
         };
         var fail = new List<string>();
         if (r.Overseer != "" && !InTrustedTree(r.Overseer)) fail.Add($"overseer {r.Overseer} is not in a trusted tree");
@@ -402,6 +404,7 @@ public class CraftingDaemon : Thing
         if (!difficulties.TryGetValue(r.Difficulty, out var work)) fail.Add($"unknown difficulty '{r.Difficulty}'");
         r.Work = work;
         if (!DiscoveryLevels.Contains(r.Discovery)) fail.Add($"unknown discovery level '{r.Discovery}' (known, discovered, rare, secret)");
+        if (r.ByName && r.Discovery == "secret") fail.Add("a recipe made by name is taught, and a secret one cannot be: nobody could learn it");
         if (r.Count < 1 || r.Count > 100) fail.Add($"output count {r.Count} (1 to 100)");
         if (r.Output.StartsWith("/"))
         {
@@ -415,6 +418,9 @@ public class CraftingDaemon : Thing
         r.Slots = r.Slots.OrderBy(s => s.Token, StringComparer.Ordinal).ToList();
         r.Key = string.Join("+", r.Slots.Select(s => s.Token));
         r.Specificity = r.Slots.Count(s => !s.IsCategory);
+
+        // Work to a pattern (RecipeEntry.ByName) is never matched by its materials, so it takes no place in the index and cannot clash.
+        if (r.ByName) { recipes[r.Id] = r; return; }
 
         // The clash rule. One set of materials makes one thing. Of the recipes that could take the same materials, the one with
         // more exact (material id) ingredients wins; two that are equally exact clash, and the one loaded later is refused.
@@ -871,7 +877,7 @@ public class CraftingDaemon : Thing
     /// <summary>"recipes=N materials=N files=N load_ms=N loads=N" for tests and wizards.</summary>
     public string QueryStatus() { EnsureLoaded(); return $"recipes={recipes.Count} materials={mats.Count} files={files.Count} load_ms={loadMs} loads={loads} rolls={rollMode}"; }
 
-    /// <summary>A recipe's data, or null: id, name, ingredients, station, proficiency, difficulty, work, output, count, discovery, source.</summary>
+    /// <summary>A recipe's data, or null: id, name, ingredients, station, proficiency, difficulty, work, output, count, discovery, source, by_name ("1" for work to a pattern, which combine never finds).</summary>
     public Dictionary<string, string>? QueryRecipeInfo(string id)
     {
         EnsureLoaded();
@@ -880,7 +886,7 @@ public class CraftingDaemon : Thing
         {
             ["id"] = r.Id, ["name"] = r.Name, ["ingredients"] = string.Join(",", r.Slots.Select(s => s.Token + "*" + s.Count)), ["station"] = r.Station,
             ["proficiency"] = r.Proficiency, ["difficulty"] = r.Difficulty, ["work"] = r.Work.ToString(), ["output"] = r.Output, ["record"] = OutputRecord(r),
-            ["count"] = r.Count.ToString(), ["discovery"] = r.Discovery, ["source"] = r.Source,
+            ["count"] = r.Count.ToString(), ["discovery"] = r.Discovery, ["source"] = r.Source, ["by_name"] = r.ByName ? "1" : "",
         };
     }
 
@@ -1805,7 +1811,7 @@ public class CraftingDaemon : Thing
             case "butcher": return $"butcher [CORPSE]: cut the meat from a dead beast. Needs {WithArticle(gathers.TryGetValue("butcher", out var bg) && bg.Tool != "" ? bg.Tool : "butchering tool")}. Once per corpse; a botched cut ruins the meat. Raw meat spoils: cook it before it turns.\n";
             case "harvest": return "harvest [THING]: gather from a berry bush, an herb patch, wildflowers or thistle. Needs a harvest sickle. A plant picked clean grows back in time; a fumble costs time, not the plant.\n";
             case "craft": return "craft NAME [COUNT] [best] [using THING [and THING]]: make a recipe you know, COUNT times in a row (stop cancels the rest).\n  You use the lowest quality you carry, so good materials are not spent by accident; best uses the highest, using names the stacks to take first.\n";
-            case "combine": return "combine THING and THING [and THING]: experiment. If the mix is a recipe (at the right station, for one that needs it), you learn it and make it once.\n  If not, nothing is used up.\n";
+            case "combine": return "combine THING and THING [and THING]: experiment. If the mix is a recipe (at the right station, for one that needs it), you learn it and make it once.\n  If not, nothing is used up. Work done to a pattern, a sword or a coat, cannot be found this way: someone has to teach it.\n";
             case "recipes": return "recipes [WORD]: the recipes you know, grouped by where they are made, with what each needs.\n";
             case "recipe": return "recipe NAME: one recipe in full: what it needs, where, the skill it uses and what it makes.\n";
             case "proficiencies": return "proficiencies: your gathering and crafting skills, 0 to 100, in numbers and words. They rise as you use them.\n";

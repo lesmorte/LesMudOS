@@ -56,17 +56,20 @@ public class Armor : Item
     private string MaterialWords() => QueryTagIn("material") is { Length: > 0 } m ? $" ({m})" : "";
 
     public override string Appraisal() =>
-        $"{Cap(Short() ?? Name)}: {(QueryCategory() == "" ? "armor" : QueryCategory() + (Slot == "shield" || Slot == "trinket" ? "" : " armor") + MaterialWords())}, slot {Slot}. Armor {ArmorValue}, max Vitality +{MaxVitalityBonus}, reaction modifier {Num(ReactionMod)}. Worth {QueryValue()} gold." + AppraisalQuality() +
+        $"{Cap(Short() ?? Name)}: {(QueryCategory() == "" ? "armor" : QueryCategory() + (Slot == "shield" || Slot == "trinket" ? "" : " armor") + MaterialWords())}, slot {Slot}. Armor {ArmorValue}, max Vitality +{QueryMaxVitalityBonus()}, reaction modifier {Num(ReactionMod)}. Worth {QueryValue()} gold." + AppraisalQuality() +
         (Magic != "" ? $" Magical property: {Magic}." : " It holds no magic.") +
         (CarryBonus != 0 ? $" Carry capacity +{CarryBonus} (no effect yet: nothing limits what you carry)." : "") + "\n";
 
-    public int QueryMaxVitalityBonus() => MaxVitalityBonus;
+    /// <summary>The Vitality it adds, quality included: a better body piece, helm or shield keeps its wearer up longer. A piece with no armor value (a robe, a trinket) gains nothing.</summary>
+    public int QueryMaxVitalityBonus() => MaxVitalityBonus + (ArmorValue > 0 && Slot != "trinket" ? QualityVitality() : 0);
 
     // OBSOLETE names (MaxHpBonus), kept so that content written against them still loads.
     protected int MaxHpBonus { get => MaxVitalityBonus; set => MaxVitalityBonus = value; }
-    public int QueryMaxHpBonus() => MaxVitalityBonus;
+    public int QueryMaxHpBonus() => QueryMaxVitalityBonus();
+
+    public override string Long() => base.Long() + (QueryMaxVitalityBonus() - MaxVitalityBonus is > 0 and var more ? $"Its {QueryQualityName()} workmanship gives {more} more Vitality to its wearer.\n" : "");
 
     public override double QueryReactionMod() => ReactionMod;
 
-    public override string Stat() => base.Stat() + $"  Armor: {ArmorValue}, slot {Slot}, max Vitality bonus {MaxVitalityBonus}, reaction {Num(ReactionMod)}{(CarryBonus != 0 ? $", carry bonus {CarryBonus} (inert)" : "")}\n";
+    public override string Stat() => base.Stat() + $"  Armor: {ArmorValue}, slot {Slot}, max Vitality bonus {QueryMaxVitalityBonus()}, reaction {Num(ReactionMod)}{(CarryBonus != 0 ? $", carry bonus {CarryBonus} (inert)" : "")}\n";
 }

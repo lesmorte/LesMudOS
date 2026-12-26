@@ -101,8 +101,8 @@ public class Item : Thing
         return string.Join("; ", parts);
     }
 
-    /// <summary>The item's bonus to an attribute while equipped.</summary>
-    public int QueryAttributeBonus(string name) => AttributeBonus.TryGetValue(name ?? "", out var value) ? value : 0;
+    /// <summary>The item's bonus to an attribute while equipped (a type may let its quality add to it: a caster's staff does).</summary>
+    public virtual int QueryAttributeBonus(string name) => AttributeBonus.TryGetValue(name ?? "", out var value) ? value : 0;
 
     /// <summary>The item's bonus to a derived statistic while equipped.</summary>
     public double QueryStatBonus(string key) => StatBonus.TryGetValue(key ?? "", out var value) ? value : 0;
@@ -120,6 +120,28 @@ public class Item : Thing
     private static readonly double[] FrozenQualityMultipliers = { 0.5, 1.0, 1.5, 2.5, 4.0, 8.0 };
     /// <summary>A copy: the table itself cannot be changed from outside (docs/SANDBOX.md).</summary>
     public static double[] QualityMultipliers => (double[])FrozenQualityMultipliers.Clone();
+
+    // What quality does for something worn or wielded, one step per tier (Poor to Legendary). It never touches to hit or the armor value.
+    // docs/BUILDING.md, "Quality on weapons and armor".
+    private static readonly int[] WeaponMinSteps = { 0, 0, 0, 1, 1, 2 };
+    private static readonly int[] WeaponMaxSteps = { -1, 0, 1, 1, 2, 2 };
+    private static readonly int[] ArmorVitalitySteps = { 0, 0, 1, 2, 3, 3 };
+    private static readonly int[] StaffAttributeSteps = { 0, 0, 0, 1, 2, 2 };
+
+    /// <summary>
+    /// Does this piece's quality change what it does when it is worn or wielded? True by default. A piece whose numbers are set by hand at a quality of its own
+    /// says false in Create(); its worth still follows its quality.
+    /// </summary>
+    protected bool QualityCounts = true;
+
+    /// <summary>What this item's quality adds to a weapon's least damage.</summary>
+    protected int QualityDamageMin() => QualityCounts ? WeaponMinSteps[quality] : 0;
+    /// <summary>What this item's quality adds to a weapon's most damage.</summary>
+    protected int QualityDamageMax() => QualityCounts ? WeaponMaxSteps[quality] : 0;
+    /// <summary>What this item's quality adds to a piece of armor's maximum Vitality.</summary>
+    protected int QualityVitality() => QualityCounts ? ArmorVitalitySteps[quality] : 0;
+    /// <summary>What this item's quality adds to the attribute a caster's weapon gives.</summary>
+    protected int QualityAttribute() => QualityCounts ? StaffAttributeSteps[quality] : 0;
 
     /// <summary>The largest quantity one stack may hold.</summary>
     public const int MaxStack = 1000000;
