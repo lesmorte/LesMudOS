@@ -521,7 +521,7 @@ def family_of(reg, tag):
     for name, (_ex, _act, _car, tags) in fam.items():
         if tag in tags:
             return name
-    if re.fullmatch(r"(weak|resists|immune)-(fire|frost|shock|holy|shadow)", tag):
+    if re.fullmatch(r"(weak|resists|immune)-(fire|frost|shock|holy|shadow|poison)", tag):
         return "affinity"
     return None
 

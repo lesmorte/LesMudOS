@@ -37,7 +37,7 @@ public class CraftingDaemon : Thing
     private sealed class Prof { public string Id = "", Name = "", Kind = "", Description = ""; public int Order; }
     private sealed class StationDef { public string Kind = "", Name = "", Proficiency = ""; }
     private sealed class GatherDef { public string Verb = "", Proficiency = "", Tool = ""; }
-    private sealed class BeastDef { public string Kind = "", Name = "", Part = "skin"; public int Skin, Blood, Difficulty, Meat, Pieces; public bool Scarce; }
+    private sealed class BeastDef { public string Kind = "", Name = "", Part = "skin"; public List<string> Organs = new(); public int Skin, Blood, Difficulty, Meat, Pieces; public bool Scarce; }
     private sealed class Mat { public string Id = "", Path = "", Kind = "", Record = "", Source = ""; public List<string> Categories = new(); public bool Scarce; }
     private sealed class YieldDef { public string Material = ""; public int Weight = 1, Count = 1; }
     private sealed class NodeDef { public string Kind = "", Proficiency = "", Tool = ""; public List<YieldDef> Yields = new(); }
@@ -45,7 +45,7 @@ public class CraftingDaemon : Thing
 
     private sealed class Recipe
     {
-        public string Id = "", Name = "", Station = "", Proficiency = "", Difficulty = "", Output = "", Discovery = "", Description = "", Source = "";
+        public string Id = "", Name = "", Station = "", Proficiency = "", Difficulty = "", Output = "", Discovery = "", Description = "", Source = "", Overseer = "";
         public int Work, Count = 1, Order, Specificity;
         public List<Slot> Slots = new();
         public string Key = "";
@@ -320,7 +320,7 @@ public class CraftingDaemon : Thing
                 var part = (e.GetValueOrDefault("part") ?? "").Trim().ToLowerInvariant();
                 if (part != "" && !ValidId(part)) { Problem($"{source}: beast '{kind}': part '{part}' is not one plain word"); part = ""; }
                 var b = new BeastDef { Kind = kind, Name = e.GetValueOrDefault("name") ?? kind, Skin = Int(e, "skin"), Blood = Int(e, "blood"), Difficulty = Int(e, "difficulty"), Scarce = e.GetValueOrDefault("scarce") == "1",
-                                       Meat = Math.Max(0, Int(e, "meat")), Pieces = Math.Clamp(Int(e, "pieces"), 0, 10), Part = part == "" ? "skin" : part };
+                                       Meat = Math.Max(0, Int(e, "meat")), Pieces = Math.Clamp(Int(e, "pieces"), 0, 10), Part = part == "" ? "skin" : part, Organs = SplitList(e.GetValueOrDefault("organs") ?? "").Take(4).ToList() };
                 beasts[kind] = b;
                 AddMaterial(source, kind + "_skin", "/std/skin?p.kind=" + kind, new List<string> { "skin", kind }, false);
                 AddMaterial(source, kind + "_blood", "/std/blood?p.kind=" + kind, new List<string> { "blood", kind }, b.Scarce);
@@ -376,9 +376,10 @@ public class CraftingDaemon : Thing
             Id = id, Name = (e.GetValueOrDefault("name") ?? "").Trim(), Station = (e.GetValueOrDefault("station") ?? "").Trim().ToLowerInvariant(),
             Proficiency = e.GetValueOrDefault("proficiency") ?? "", Difficulty = (e.GetValueOrDefault("difficulty") ?? "").ToLowerInvariant(),
             Output = (e.GetValueOrDefault("output") ?? "").Trim(), Count = Int(e, "count", 1), Discovery = (e.GetValueOrDefault("discovery") ?? "").ToLowerInvariant(),
-            Description = e.GetValueOrDefault("description") ?? "", Source = source, Order = Int(e, "order"),
+            Description = e.GetValueOrDefault("description") ?? "", Source = source, Order = Int(e, "order"), Overseer = (e.GetValueOrDefault("overseer") ?? "").Trim(),
         };
         var fail = new List<string>();
+        if (r.Overseer != "" && !InTrustedTree(r.Overseer)) fail.Add($"overseer {r.Overseer} is not in a trusted tree");
         if (r.Name == "") fail.Add("it has no name");
         foreach (var part in (e.GetValueOrDefault("ingredients") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -1072,6 +1073,7 @@ public class CraftingDaemon : Thing
         if (Self.IsClone || PreviousObject() != who || ThisPlayer() != who || !IsPlayerBody(who)) return Say1("");
         EnsureLoaded();
         args = (args ?? "").Trim();
+        if (verb == "brew") verb = "craft"; // and `brew` is `craft`
         if (verb == "mine") verb = "harvest"; // `mine` is `harvest` for a character who prefers the word: a node is gathered with the tool its kind names
         // Darkness (docs/specs/light.md, section 5): no gathering and no crafting where you cannot see what you are doing.
         if (verb is "skin" or "bleed" or "butcher" or "harvest" or "craft" or "combine" && Environment(who) is { } here && LoadObject("/secure/light").Call<int>("QueryLevel", here) < 0)
@@ -1186,7 +1188,7 @@ public class CraftingDaemon : Thing
     {
         var label = corpse.Call<string>("Short") ?? "the corpse";
         var kind = corpse.Call<string>("QueryYieldKind", verb) ?? "";
-        if (kind == "" || !beasts.ContainsKey(kind) || (verb == "butcher" && beasts[kind].Pieces <= 0))
+        if (kind == "" || !beasts.ContainsKey(kind) || (verb == "butcher" && beasts[kind].Pieces <= 0 && beasts[kind].Organs.Count == 0))
             return verb switch { "skin" => $"There is no hide worth taking on {label}.", "butcher" => $"There is no meat worth taking on {label}.", _ => $"There is no blood worth drawing from {label}." };
         if (!corpse.Call<bool>("QueryYieldAvailable", verb))
             return verb switch { "skin" => $"{Cap(label)} has already been skinned.", "butcher" => $"{Cap(label)} has already been butchered.", _ => $"{Cap(label)} has already been bled." };
@@ -1236,6 +1238,7 @@ public class CraftingDaemon : Thing
         var beast = beasts[kind];
         var work = beast.Difficulty * Num1("difficulty.beast_scale", 5) + corpse.Call<int>("QueryCreatureLevel") * Num1("difficulty.level_weight", 1);
         var part = job.Verb switch { "bleed" => "blood", "butcher" => "meat", _ => "skin" };
+        if (job.Verb == "butcher" && beast.Pieces <= 0) { FinishOrgans(who, corpse, beast, g, tool, work); return; }
         if (!mats.TryGetValue(kind + "_" + part, out var mat)) { TellObject(who, $"{Cap(corpse.Call<string>("Short") ?? "the corpse")} has nothing more to give.\n"); return; }
         var label = corpse.Call<string>("Short") ?? "the corpse";
         // The one chance is used whether it works or not: a botched cut ruins the hide (or the meat), spilt blood cannot be gathered again.
@@ -1254,11 +1257,41 @@ public class CraftingDaemon : Thing
             case "butcher":
                 var own = corpse.Call<int>("QueryMeatPieces");
                 Gathered(who, g.Proficiency, tool, work, mat, Math.Max(1, own > 0 ? own : beast.Pieces), $"Your {g.Tool} glances off the bone; the meat of {label} is spoiled with hair and grit.", $"You butcher {label}", $"{name} butchers {label}.", tierBonus: tierBonus);
+                TakeOrgans(who, beast);
                 break;
             default:
                 Gathered(who, g.Proficiency, tool, work, mat, 1, $"The blood of {label} spills before you can catch it.", $"You bleed {label}", $"{name} draws blood from {label}.");
                 break;
         }
+    }
+
+    /// <summary>A beast with organs and no meat worth taking: one roll for the lot, with the growth and the wording of any butchering.</summary>
+    private void FinishOrgans(ObjectRef who, ObjectRef corpse, BeastDef beast, GatherDef g, ObjectRef tool, double work)
+    {
+        var label = corpse.Call<string>("Short") ?? "the corpse";
+        if (corpse.Call<bool>("TakeYield", "butcher") != true) { TellObject(who, $"{Cap(label)} has nothing more to give.\n"); return; }
+        if (!RollPercent(SuccessChance(Tenths(who, g.Proficiency) / 10.0, tool.Call<int>("QueryQuality"), work), true))
+        {
+            TellObject(who, $"Your {g.Tool} slips, and what you wanted from {label} is cut to ribbons.\n");
+            who.Call("CraftSave");
+            return;
+        }
+        TellObject(who, $"You open {label} with your {tool.Call<string>("QueryToolType")}.\n");
+        TakeOrgans(who, beast);
+        var grew = Grow(who, g.Proficiency, work);
+        who.Call("CraftSave");
+        if (grew != "") TellObject(who, grew);
+        if (Environment(who) is { } room) TellRoom(room, $"{who.Call<string>("QueryName")} butchers {label}.\n", who);
+    }
+
+    private void TakeOrgans(ObjectRef who, BeastDef beast)
+    {
+        var got = new List<string>();
+        foreach (var id in beast.Organs)
+            if (mats.TryGetValue(id, out var mat) && !mat.Scarce && CreateIn(mat.Record, 1, 1, who) != null) got.Add(MatName(id, 1));
+        if (got.Count == 0) return;
+        who.Call("CraftSave"); // on disk before anyone is told
+        TellObject(who, $"You take {Join(got)}.\n");
     }
 
     // ---- Nodes ----
@@ -1437,11 +1470,22 @@ public class CraftingDaemon : Thing
         return hit;
     }
 
-    private bool StationHere(ObjectRef who, string kind)
+    private bool StationHere(ObjectRef who, string kind) => kind == "" || StationFor(who, kind) != null;
+
+    /// <summary>The station of this kind to work at: one that stands in the room, else one the character carries (an item whose file says IsStation, a travelling kit).</summary>
+    private ObjectRef? StationFor(ObjectRef who, string kind)
     {
-        if (kind == "") return true;
-        var room = Environment(who);
-        return room != null && AllInventory(room).Any(o => o.IsAlive && Trusted(o) && o.Call<bool>("IsStation") && string.Equals(o.Call<string>("QueryStationKind") ?? "", kind, StringComparison.OrdinalIgnoreCase));
+        if (kind == "") return null;
+        bool Fit(ObjectRef o) => o.IsAlive && Trusted(o) && o.Call<bool>("IsStation") && string.Equals(o.Call<string>("QueryStationKind") ?? "", kind, StringComparison.OrdinalIgnoreCase);
+        return (Environment(who) is { } room ? AllInventory(room).FirstOrDefault(Fit) : null) ?? AllInventory(who).FirstOrDefault(Fit);
+    }
+
+    /// <summary>The recipe's overseer (RecipeEntry.Overseer), or null.</summary>
+    private ObjectRef? OverseerOf(Recipe r)
+    {
+        if (r.Overseer == "") return null;
+        try { return LoadObject(r.Overseer); }
+        catch (MudRuntimeException e) { Log($"crafting: recipe '{r.Id}': overseer {r.Overseer}: {FirstLine(e.Message)}"); return null; }
     }
 
     /// <summary>craft NAME [COUNT] [best] [using THING [and THING]]</summary>
@@ -1482,6 +1526,7 @@ public class CraftingDaemon : Thing
     private string? CraftRefusal(ObjectRef who, Recipe r, List<ObjectRef> prefer, bool best)
     {
         if (!StationHere(who, r.Station)) return $"{r.Name} must be made at {StationArticle(r.Station)}, and there is none here.";
+        if (OverseerOf(r)?.Call<string>("CraftRefusal", who, r.Id, StationFor(who, r.Station)!) is { Length: > 0 } no) return no;
         if (Plan(r, UnitsOf(who), prefer, best, out var missing) == null) return $"To make {r.Name} you still need {missing}." + SpoiledNote(who, r);
         return null;
     }
@@ -1524,7 +1569,8 @@ public class CraftingDaemon : Thing
             r = offered.Count == job.Offered.Count ? Match(offered) : null;
             var stillHeld = job.Prefer.All(o => o.IsAlive && Environment(o) == who);
             var names = Join(job.Prefer.Where(o => o.IsAlive).Select(o => o.Call<string>("Short") ?? "something").ToList());
-            if (r == null || !stillHeld || !StationHere(who, r.Station))
+            var refused = r != null && stillHeld && StationHere(who, r.Station) && !Known(who).ContainsKey(r.Id) && OverseerOf(r)?.Call<string>("CraftRefusal", who, r.Id, StationFor(who, r.Station)!) is { Length: > 0 }; // not theirs to find yet
+            if (r == null || refused || !stillHeld || !StationHere(who, r.Station))
             {
                 TellObject(who, $"You try {names} together in every way you can think of, but nothing comes of it. Nothing is used up.\n");
                 return;
@@ -1586,7 +1632,12 @@ public class CraftingDaemon : Thing
         var quality = CraftTier(average + LightCraft(who), prof, r.Work, a, b, Aptitude(who));
         var bonus = RollPercent(CraftBonusChance(prof, r.Work), false);
         var giveBack = RollPercent(CraftReturnChance(prof, r.Work), false);
-        var count = r.Count + (bonus ? 1 : 0);
+        var overseer = OverseerOf(r);
+        var station = StationFor(who, r.Station)!;
+        var risk = Math.Clamp(overseer?.Call<double>("CraftRisk", who, r.Id, station, prof) ?? 0, 0, 95);
+        var spoilt = risk > 0 && RollPercent(risk, false);
+        var extra = Math.Clamp(overseer?.Call<int>("CraftExtra", who, r.Id, station) ?? 0, 0, 5);
+        var count = r.Count + (bonus ? 1 : 0) + extra;
 
         var used = plan.OrderBy(p => r.Slots.IndexOf(p.S)).Select(p => Named(p.U.Mat.Record, p.N, p.U.Quality, p.U.Mat.Id)).ToList();
 
@@ -1619,6 +1670,15 @@ public class CraftingDaemon : Thing
         }
         var returned = giveBack ? plan[0] : default;
         foreach (var p in parts) p.Call("Vanish");
+        if (spoilt)
+        {
+            foreach (var o in outputs) o.Call("Vanish");
+            var learned = Grow(who, r.Proficiency, r.Work);
+            who.Call("CraftSave");
+            TellObject(who, $"It goes wrong. You are left with nothing for {Join(used)}.\n" + learned);
+            overseer?.Call("Crafted", who, r.Id, station, false);
+            return false;
+        }
 
         // 3. Hand the outputs over, give back an ingredient if the craftsman saved one, and save the character.
         foreach (var o in outputs) MovePortion(o, QuantityOf(o), who);
@@ -1633,6 +1693,7 @@ public class CraftingDaemon : Thing
         TellObject(who, $"You make {OutputName(r, count, quality)}{(bonus ? ", one more than the recipe promises" : "")}, using {Join(used)}.{returnText}\n" + grew);
         var room = Environment(who);
         if (room != null) TellRoom(room, $"{who.Call<string>("QueryName")} makes {OutputName(r, count, quality)}.\n", who);
+        overseer?.Call("Crafted", who, r.Id, station, true);
         ReportFirstMake(who, r);
         return true;
     }
@@ -1710,6 +1771,12 @@ public class CraftingDaemon : Thing
         text.Append($"  Needs:  {Needs(r)}\n");
         text.Append($"  Where:  {(r.Station == "" ? "anywhere" : "at " + StationArticle(r.Station))}\n");
         text.Append($"  Skill:  {ProfName(r.Proficiency)}, {r.Difficulty} (yours: {mine}, {Word(mine)})\n");
+        if (OverseerOf(r) is { } overseer)
+        {
+            if (overseer.Call<string>("CraftRefusal", who, r.Id, StationFor(who, r.Station)!) is { Length: > 0 } no) text.Append($"  Not yet: {no}\n");
+            var risk = Math.Clamp(overseer.Call<double>("CraftRisk", who, r.Id, StationFor(who, r.Station)!, Tenths(who, r.Proficiency) / 10.0), 0, 95);
+            if (risk >= 0.5) text.Append($"  Risk:   {(int)Math.Round(risk)} in 100 that it goes wrong and the ingredients are lost\n");
+        }
         text.Append($"  Makes:  {OutputName(r, r.Count, 1)}\n");
         text.Append($"  Type {{cmd}}craft {r.Name}{{/}} [COUNT] to make it. You use the lowest quality you have unless you add {{cmd}}best{{/}} or {{cmd}}using{{/}} THING.\n");
         return text.ToString();

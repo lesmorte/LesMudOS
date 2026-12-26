@@ -705,6 +705,8 @@ public class ExampleSword : Weapon
 }
 ```
 
+**A coating.** What is spread on a blade and acts when a blow lands (an oil, a poison, a blessing) is a property of the weapon: `weapon.Call<bool>("SetProperty", "coating", "/domains/example/oils")` names the program that knows what it does, in a trusted tree; it may keep more properties of its own beside it (how many blows are left), and clears `coating` when the coat is used up. For every blow of the wielder's own attack that lands (not a glancing one) the program is told `CoatedBlow(weapon, wielder, target, damage)`, after the damage: the target may be dead. `CoatLine(weapon)` is the line shown to whoever looks at the weapon. The properties are saved with the item. `tests/coating_test.py`.
+
 ### Armor
 
 `wear` it. `Slot` is one of `shield`, `body`, `head`, `trinket`. `ArmorValue` adds to the wearer's armor; `MaxVitalityBonus` (optional) adds to maximum Vitality while worn. `ReactionMod` (optional, default 0) is added to the wearer's Reaction Time while worn: a shield or heavy armor makes its wearer a little slower. `Category` is `light`, `medium` or `heavy` for body and head armor (it decides who may wear it; a shield or trinket needs none). `WornBy` and `NotWornBy` restrict a piece by calling as well (next section).
@@ -787,6 +789,8 @@ public class ExamplePotion : Consumable
     }
 }
 ```
+
+**A verb of the item's own.** An item that is thrown, spread or poured binds its verb in `Init()` with `AddAction` and asks its carrier to put it on the clock: `ThisPlayer()!.Call<bool>("UseCarried", Self)`. When the action resolves the item's `Consume(user)` is called, as for eating and drinking, so the item remembers what the command was aimed at. It needs `QueryUseVerb()` and `QueryRecovery()`, which a `/std/consumable` has.
 
 ### Coins
 
@@ -992,6 +996,10 @@ The full reference, with every number and the launch recipes as data, is `docs/C
 - **A node's yield**: `Yield("berry bush", "blackberries", 1, 2)` in a table (node kind, material, weight, units).
 - **A recipe**: a chain in a `/recipes` file (inherit `/std/recipe_set`): `Recipe("id", "Name").Needs("healing_herb").NeedsAny("berry", 2).At("herbalist table").Skill("herbalism", "novice").Makes(path or material id).Discovery("known")`. At most three kinds of ingredient.
 - **A crafted consumable**: inherit `/std/crafted`, set `UseVerb` ("eat", "drink", "apply") and any of `RestoreVitality`, `RestoreEndurance`, `HealPerTick` + `Ticks` + `TickSeconds`. Quality scales them.
+- **Organs**: `Beast("viper", "Viper", 4, 3, 5, organs: "venom_sac")`: material ids (up to four) that a corpse gives to `butcher`, one of each, beside its meat or instead of it. The creature needs its `Meat` line all the same.
+- **A recipe with a condition or a risk**: `.Overseer("/domains/example/brewing")` names a program of the game that has a say in it. The daemon asks it `CraftRefusal(who, id, station)` ("" or why not), `CraftRisk(who, id, station, points)` (the percent chance that the work fails and the ingredients are lost), `CraftExtra(who, id, station)` (more units), and tells it `Crafted(who, id, station, worked)`; a method it lacks counts as nothing to say. `recipe NAME` shows the refusal and the risk.
+- **A travelling station**: an item with `public bool IsStation() => true;` and `public string QueryStationKind() => "cooking fire";` serves whoever carries it. A station that stands in the room is used first.
+- `brew` is another word for `craft`.
 - **A trainer**: inherit `/std/trainer`, `AddLesson("recipe_id", price)`; it is also a shopkeeper, so `AddStock` lines make the same NPC a supplier. **A book**: inherit `/std/recipe_book`, `Teaches.Add("recipe_id")`. **A quest reward**: `LoadObject("/secure/crafting").Call<string>("Teach", player, "recipe_id")`.
 - **A vendor of materials**: `AddStock(path, price)`; generic skins and bloods by record: `AddStock("/std/skin?p.kind=rabbit", 3)`. Never below the material's value. Goblin Blood cannot be stocked.
 - **Pricing**: an output's value times its count at most about 60% of its ingredients' values. Run `python3 tests/craft_sim.py`.
@@ -1470,7 +1478,7 @@ An opener from hiding was already detected for a skill used while hidden; `FromH
         if (ranks > 0) who.Call("AddGold", ranks * 40);
 ```
 
-**Elements.** The `element` tag family (`fire`, `frost`, `shock`, `holy`, `shadow`) is active: a skill or spell may name one as the kind of its damage, and a creature, weapon or armour may carry one as a tag (the lint accepts it; the `affinity` words, weak-X, resists-X and immune-X, are still reserved).
+**Elements.** The `element` tag family (`fire`, `frost`, `shock`, `holy`, `shadow`, `poison`) is active: a skill or spell may name one as the kind of its damage, and a creature, weapon or armour may carry one as a tag (the lint accepts it; the `affinity` words, weak-X, resists-X and immune-X, are still reserved).
 
 - An attack skill sets `Element = "fire";`: its blows carry it. A spell or any trusted code names it in the damage call: `target.Call("TakeDamage", 15, user, QueryElement())` or `ApplyDamage(amount, user, kind)`, and for a burn the eighth argument of `AddTickEffect` (`..., user, "", "shock")`. A word that is not an element or a physical type (`blunt`, `slashing`, `piercing`) is read as no kind.
 - It changes nothing about the damage. No creature has a weakness or a resistance, and a creature tagged with an element takes the same damage as one with none. The one thing it does is to be seen: a creature's own code overrides `protected override void OnDamaged(int applied, string kind, ObjectRef? from)` (called after the Vitality were lost, with "" for no kind), and anyone may ask `QueryLastDamageKind()`. A blow with no element carries its weapon's physical type, or "" for an unarmed one.
@@ -1519,6 +1527,8 @@ On a skill: `NoDodge = true;` (the blow cannot be dodged; it can still miss), `O
 | `duration_pct_SKILLID` | percent longer for the effects of that skill: a skill writes `Lasting(user, 20)` for each duration it places | `/std/skill`, `QueryScaledDuration` |
 | `cost_less_SKILLID` | a fixed amount off that skill's Endurance and Focus cost (never below 1 for a cost above 0), in use, the check and the list | `/std/living` |
 | `damage_while_EFFECTID` | see above (damage while an effect is on) | `/std/living` |
+| `vitality_gain_pct` | percent change to every Vitality given back to the bearer, from any source: a heal, a potion, a tick, regeneration (-50 halves it, -100 stops it) | `/std/living`, `Heal` |
+| `misdirect` | the percent chance that a single-target attack of the bearer is aimed at another creature in the room instead, a friend included (never a protected one, and never a player for a player). A stray blow starts no lasting fight between two creatures | `/std/living` |
 | `sure_flee` | above 0, `flee` cannot fail | `/std/adventurer` |
 | `healing_received_pct` | percent more for healing that reaches the bearer (`ScaleHealingFor`) | `/std/living` |
 | `vitality_max_pct`, `endurance_max_pct`, `focus_max_pct` | percent change to that resource's maximum (-20 is a fifth less), applied after the class modifier and the growth by level (and, for Vitality, before the flat bonus of armour); rounded to a whole number, never below 1. When the maximum falls (an effect ends) the current value is cut down to it; when it rises the current value stays as it was. `score` and the prompt show the new maximum at once | `/std/adventurer` |

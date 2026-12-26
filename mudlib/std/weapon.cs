@@ -34,6 +34,38 @@ public class Weapon : Item
 
     public string QueryCategory() => Category;
 
+    // ---- A coating ----
+    // Something spread on the weapon that acts when a blow lands: an oil, a poison, a blessing. The property "coating" names the program that knows what it does
+    // (an object in a trusted tree); whoever coats the weapon sets it, with whatever properties of its own it needs, and clears it when the coat is used up.
+    // The properties are saved with the item. A weapon with no such property pays nothing for this.
+
+    private const string CoatingKey = "coating";
+
+    private static bool InTrustedTree(string path) => !path.Contains("..") && (path.StartsWith("/domains/") || path.StartsWith("/std/") || path.StartsWith("/secure/"));
+
+    private ObjectRef? CoatingKeeper()
+    {
+        var path = QueryProperty(CoatingKey) ?? "";
+        if (path == "" || !InTrustedTree(path)) return null;
+        try { return LoadObject(path); }
+        catch (MudRuntimeException) { return null; }
+    }
+
+    /// <summary>
+    /// Called by the wielder's own attack for every blow of it that lands (not a glancing one), after its damage: tells the coating's program, as
+    /// CoatedBlow(weapon, wielder, target, damage done). The target may be dead by then. Only the wielder may call it.
+    /// </summary>
+    public void BlowLanded(ObjectRef wielder, ObjectRef target, int applied)
+    {
+        if (PreviousObject() != wielder || Environment() != wielder) return;
+        CoatingKeeper()?.Call("CoatedBlow", Self, wielder, target, applied);
+    }
+
+    /// <summary>The line about the coat for whoever looks at the weapon, from the coating's program (CoatLine(weapon)), or "".</summary>
+    public string QueryCoatLine() => CoatingKeeper()?.Call<string>("CoatLine", Self) ?? "";
+
+    public override string Long() => base.Long() + (QueryCoatLine() is { Length: > 0 } line ? line.TrimEnd('\n') + "\n" : "");
+
     protected override string TagCarrier() => "weapon";
 
     /// <summary>A weapon whose file states no kind has its Category as its kind (the runtime implies its reach and damage type from that, /secure/tags).</summary>

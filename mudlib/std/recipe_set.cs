@@ -44,6 +44,14 @@ public sealed class RecipeEntry
     /// <summary>How it is found: known (taught by trainers and books), discovered, rare, secret (by experiment only).</summary>
     public RecipeEntry Discovery(string level) { Fields["discovery"] = level; return this; }
 
+    /// <summary>
+    /// A program of the game (in a trusted tree) with a say in this recipe. The crafting daemon asks it, when it has the method:
+    /// CraftRefusal(who, recipe id, station) before the work, "" or why this character may not; CraftRisk(who, recipe id, station, points) for the percentage
+    /// chance (0 to 95) that the work fails and the ingredients are lost; CraftExtra(who, recipe id, station) for more units than the recipe makes (0 to 5); and
+    /// tells it Crafted(who, recipe id, station, true or false) after each piece of work. The station is the object used, or null.
+    /// </summary>
+    public RecipeEntry Overseer(string path) { Fields["overseer"] = path; return this; }
+
     /// <summary>A line shown by the recipe command.</summary>
     public RecipeEntry Description(string text) { Fields["description"] = text; return this; }
 }
