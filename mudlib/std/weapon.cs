@@ -22,9 +22,25 @@ public class Weapon : Item
     /// <summary>"weapon" and its kind, so that a bowyer can deal in bows alone.</summary>
     protected override List<string> TypeGoods() => new() { "weapon", Category };
 
-    public int QueryDamageMin() => DamageMin;
+    // ---- Quality ----
+    // A better blade hits harder: the quality's steps (Item) are added to the damage. A weapon that gives Insight or Spirit is a caster's: its quality
+    // adds to that attribute instead, for its blows are not what it is for.
 
-    public int QueryDamageMax() => DamageMax;
+    /// <summary>The attribute a caster's weapon gives ("insight" or "spirit", the greater of the two), or "" for any other weapon.</summary>
+    private string CasterAttribute()
+    {
+        var insight = AttributeBonus.GetValueOrDefault("insight");
+        var spirit = AttributeBonus.GetValueOrDefault("spirit");
+        return insight <= 0 && spirit <= 0 ? "" : insight >= spirit ? "insight" : "spirit";
+    }
+
+    /// <summary>The least damage, quality included.</summary>
+    public int QueryDamageMin() => DamageMin + (CasterAttribute() == "" ? QualityDamageMin() : 0);
+
+    /// <summary>The most damage, quality included; never under the least.</summary>
+    public int QueryDamageMax() => Math.Max(QueryDamageMin(), DamageMax + (CasterAttribute() == "" ? QualityDamageMax() : 0));
+
+    public override int QueryAttributeBonus(string name) => base.QueryAttributeBonus(name) + (name != null && name != "" && name == CasterAttribute() ? QualityAttribute() : 0);
 
     public int QueryToHit() => ToHit;
 
@@ -64,7 +80,17 @@ public class Weapon : Item
     /// <summary>The line about the coat for whoever looks at the weapon, from the coating's program (CoatLine(weapon)), or "".</summary>
     public string QueryCoatLine() => CoatingKeeper()?.Call<string>("CoatLine", Self) ?? "";
 
-    public override string Long() => base.Long() + (QueryCoatLine() is { Length: > 0 } line ? line.TrimEnd('\n') + "\n" : "");
+    /// <summary>What the quality of this weapon does, in a line for whoever looks at it, or "" when it does nothing.</summary>
+    private string WorkmanshipLine()
+    {
+        var caster = CasterAttribute();
+        if (caster != "") return QualityAttribute() == 0 ? "" : $"Its {QueryQualityName()} workmanship gives {QualityAttribute()} more {Cap(caster)}.\n";
+        var (low, high) = (QualityDamageMin(), QualityDamageMax());
+        if (low == 0 && high == 0) return "";
+        return $"Its {QueryQualityName()} workmanship does {(low == high ? low.ToString() : low == 0 ? "up to " + Math.Abs(high) : $"{low} to {high}")} {(high < 0 ? "less" : "more")} damage.\n";
+    }
+
+    public override string Long() => base.Long() + WorkmanshipLine() + (QueryCoatLine() is { Length: > 0 } line ? line.TrimEnd('\n') + "\n" : "");
 
     protected override string TagCarrier() => "weapon";
 
@@ -87,8 +113,9 @@ public class Weapon : Item
     }
 
     public override string Appraisal() =>
-        $"{Cap(Short() ?? Name)}: {(Category == "" ? "a weapon" : AOrAn(Category))}{TagWords()}. Damage {DamageMin}-{DamageMax}, to hit +{ToHit}, reaction modifier {Num(ReactionMod)}, recovery {Num(Recovery)}. Worth {QueryValue()} gold." + AppraisalQuality() +
+        $"{Cap(Short() ?? Name)}: {(Category == "" ? "a weapon" : AOrAn(Category))}{TagWords()}. Damage {QueryDamageMin()}-{QueryDamageMax()}, to hit +{ToHit}, reaction modifier {Num(ReactionMod)}, recovery {Num(Recovery)}. Worth {QueryValue()} gold." + AppraisalQuality() +
+        (CasterAttribute() is { Length: > 0 } attribute && QualityAttribute() > 0 ? $" The workmanship adds {QualityAttribute()} to {Cap(attribute)}." : "") +
         (Magic != "" ? $" Magical property: {Magic}." : " It holds no magic.") + "\n";
 
-    public override string Stat() => base.Stat() + $"  Weapon: damage {DamageMin}-{DamageMax}, to hit {ToHit}, reaction {Num(ReactionMod)}, recovery {Num(Recovery)}\n";
+    public override string Stat() => base.Stat() + $"  Weapon: damage {QueryDamageMin()}-{QueryDamageMax()}, to hit {ToHit}, reaction {Num(ReactionMod)}, recovery {Num(Recovery)}\n";
 }

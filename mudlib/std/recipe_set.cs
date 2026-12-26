@@ -18,6 +18,7 @@ public sealed class RecipeEntry
         Fields["count"] = "1";
         Fields["discovery"] = "known";
         Fields["description"] = "";
+        Fields["by_name"] = "";
     }
 
     internal Dictionary<string, string> Export()
@@ -43,6 +44,12 @@ public sealed class RecipeEntry
 
     /// <summary>How it is found: known (taught by trainers and books), discovered, rare, secret (by experiment only).</summary>
     public RecipeEntry Discovery(string level) { Fields["discovery"] = level; return this; }
+
+    /// <summary>
+    /// Work done to a pattern: it is made by its name (craft NAME) once it is taught, and combine never finds it. Several such recipes may take the same
+    /// materials in different amounts (a dagger and a sword from the same bars), which recipes found by combine may not. Not for a secret recipe.
+    /// </summary>
+    public RecipeEntry ByName() { Fields["by_name"] = "1"; return this; }
 
     /// <summary>
     /// A program of the game (in a trusted tree) with a say in this recipe. The crafting daemon asks it, when it has the method:

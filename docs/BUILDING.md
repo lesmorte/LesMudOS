@@ -928,6 +928,19 @@ Any item can spoil: set `SpoilSeconds` in `Create()` (0, the default, never spoi
 
 Every item has a **quality** and a **quantity**, kept with it wherever it is saved (a character's inventory, the lost-property store). Quality is a number from 0 to 5, `Item.Poor`, `Common` (the default), `Fine`, `Excellent`, `Masterwork`, `Legendary`; players see it as a word in front of the name ("a fine wolf skin", nothing for Common) and can type it (`drop fine skin`). An item's worth is `Value` times the quality's multiplier, rounded and at least 1: Poor 0.5, Common 1, Fine 1.5, Excellent 2.5, Masterwork 4, Legendary 8. The table is `Item.QualityMultipliers` and `Item.ValueFor(value, quality)`; nothing else should hold those numbers. Shops pay half of that per item.
 
+**Quality on weapons and armor.** For something worn or wielded, quality is more than worth:
+
+| Quality | A weapon's damage | A body piece, helm or shield | A caster's weapon |
+|---|---|---|---|
+| Poor | -1 to the most | nothing | nothing |
+| Common | as its file says | as its file says | as its file says |
+| Fine | +1 to the most | +1 maximum Vitality | nothing |
+| Excellent | +1 to both | +2 | +1 to its attribute |
+| Masterwork | +1 to the least, +2 to the most | +3 | +2 |
+| Legendary | +2 to both | +3 | +2 |
+
+It never changes to hit or `ArmorValue`. A **caster's weapon** is one whose `AttributeBonus` gives Insight or Spirit: its quality adds to that attribute (the greater, if it gives both) and leaves its damage alone. A worn piece with `ArmorValue = 0`, and any trinket, gains nothing. Write a file's numbers as they are at Common; `QueryDamageMin()`, `QueryDamageMax()`, `QueryMaxVitalityBonus()` and `QueryAttributeBonus(name)` answer with quality included, and so does `appraise`; `look` says what the workmanship adds. A piece whose numbers are already set for a quality of its own says `QualityCounts = false;` in `Create()`. The steps are one table in `/std/item`. `tests/gear_quality_test.py`.
+
 A **material** is stackable: set `Stackable = true`. A stack is one object with a quantity: "3 wolf skins". Two stacks merge when they come to rest in the same place if they are of the same file and quality (and have the same properties, below), and never otherwise. Commands split them: `get 3 skins`, `get all skins`, `drop 2 fine wolf skin`, `give 2 skins to Ann`, `buy 5 skins`, `sell 3 skins`. The plural is the short description without its article plus "s" (or "es"); set `Plural` when that is wrong. Every name in `Ids` also answers in the plural with an "s" or "es". Eating or drinking a stackable consumable uses one. Items that are not stackable behave as they always have.
 
 ```csharp
@@ -997,6 +1010,7 @@ The full reference, with every number and the launch recipes as data, is `docs/C
 - **A recipe**: a chain in a `/recipes` file (inherit `/std/recipe_set`): `Recipe("id", "Name").Needs("healing_herb").NeedsAny("berry", 2).At("herbalist table").Skill("herbalism", "novice").Makes(path or material id).Discovery("known")`. At most three kinds of ingredient.
 - **A crafted consumable**: inherit `/std/crafted`, set `UseVerb` ("eat", "drink", "apply") and any of `RestoreVitality`, `RestoreEndurance`, `HealPerTick` + `Ticks` + `TickSeconds`. Quality scales them.
 - **Organs**: `Beast("viper", "Viper", 4, 3, 5, organs: "venom_sac")`: material ids (up to four) that a corpse gives to `butcher`, one of each, beside its meat or instead of it. The creature needs its `Meat` line all the same.
+- **Work to a pattern**: `.ByName()` makes a recipe that is taught and then made by name (`craft long sword`), and that `combine` never finds. Such recipes may share their ingredients in different amounts: a dagger from one bar and leather, a sword from three. Without it, one set of materials makes one thing, and a second recipe of the same set is refused as a clash. A `secret` recipe cannot have it, because nobody could learn it.
 - **A recipe with a condition or a risk**: `.Overseer("/domains/example/brewing")` names a program of the game that has a say in it. The daemon asks it `CraftRefusal(who, id, station)` ("" or why not), `CraftRisk(who, id, station, points)` (the percent chance that the work fails and the ingredients are lost), `CraftExtra(who, id, station)` (more units), and tells it `Crafted(who, id, station, worked)`; a method it lacks counts as nothing to say. `recipe NAME` shows the refusal and the risk.
 - **A travelling station**: an item with `public bool IsStation() => true;` and `public string QueryStationKind() => "cooking fire";` serves whoever carries it. A station that stands in the room is used first.
 - `brew` is another word for `craft`.
