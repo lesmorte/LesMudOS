@@ -3,7 +3,7 @@
 
 Starts the driver on a temporary copy of the mudlib with fixtures of its own.
 Checks: a weapon's damage, a body piece's, a shield's and a helm's Vitality and a caster's staff's attribute at every quality; that nothing else gains, and that a
-piece may opt out; that the wearer and the wielder feel it and appraise says it; a poor weapon that cannot do less than its least; two taught recipes from the same
+piece may opt out; a maker's mark on what a craft makes, if the world's program gives one; that the wearer and the wielder feel it and appraise says it; a poor weapon that cannot do less than its least; two taught recipes from the same
 materials, each made by its name, neither found by combine; a secret recipe by name refused, and an ordinary pair still a clash.
 
 Usage (from the repository root, after `dotnet build`):
@@ -42,6 +42,7 @@ FILES = {
     "charm": item("GqCharm", "Armor", "charm", 'ArmorValue = 1; Slot = "trinket";'),
     "bar": item("GqBar", "Material", "bar", ""),
     "hide": item("GqHide", "Material", "hide", ""),
+    "offcut": item("GqOffcut", "Material", "offcut", ""),
     "rag": item("GqRag", "Material", "rag", ""),
 }
 TABLES = '''// @inherit /std/craft_data
@@ -51,6 +52,7 @@ public class GqTables : CraftData
     {
         Proficiency("forging", "Forging", "making", "Metal."); Difficulty("simple", 0);
         Material("bar", "/domains/sktest/bar", ""); Material("hide", "/domains/sktest/hide", ""); Material("rag", "/domains/sktest/rag", "");
+        Material("offcut", "/domains/sktest/offcut", "");
     }
 }
 '''
@@ -62,8 +64,30 @@ public class GqSet : RecipeSet
         Recipe("test_blade", "Test Blade").Needs("bar", 3).Needs("hide").Skill("forging", "simple").Makes("/domains/sktest/blade").ByName();
         Recipe("test_helm", "Test Helm").Needs("bar", 1).Needs("hide").Skill("forging", "simple").Makes("/domains/sktest/helm").ByName();
         Recipe("lost_blade", "Lost Blade").Needs("bar").Skill("forging", "simple").Makes("/domains/sktest/blade").Discovery("secret").ByName();
+        Recipe("cut_hide", "Cut Hide").Needs("hide").Needs("rag").Skill("forging", "simple").Makes("offcut", 2).ByName();
         Recipe("rag_one", "Rag One").Needs("bar").Needs("rag").Skill("forging", "simple").Makes("/domains/sktest/robe");
         Recipe("rag_two", "Rag Two").Needs("bar", 2).Needs("rag").Skill("forging", "simple").Makes("/domains/sktest/robe");
+    }
+}
+'''
+CONFIG = '''// @inherit /std/world
+public class WorldConfig : World
+{
+    public override void Create() { StartRoom = "/domains/town/square"; CraftMarks = "/domains/sktest/marker"; }
+}
+'''
+MARKER = '''// @inherit /std/thing
+public class GqMarker : Thing
+{
+    private bool begun;
+    private string told = "";
+    public override void Create() { Name = "marker"; }
+    public void Begin() { begun = true; told = ""; }
+    public string QueryTold() => told;
+    public string CraftMark(ObjectRef who, string recipe, int quality, int count)
+    {
+        told = $"{recipe} q{quality} n{count} by {PreviousObject()?.ProgramPath}";
+        return begun ? who.Call<string>("QueryName") ?? "" : "";
     }
 }
 '''
@@ -96,6 +120,9 @@ public class GqProbe : Thing
                 Write("TABLE " + string.Join(" ", line) + ".\\n");
                 break;
             case "me": Write($"ME {me.Call<int>("QueryDamageMin")}-{me.Call<int>("QueryDamageMax")} vitality {me.Call<int>("QueryMaxVitality")} insight {me.Call<int>("QueryAttribute", "insight")}.\\n"); break;
+            case "begin": LoadObject("/domains/sktest/marker").Call("Begin"); break;
+            case "told": Write("TOLD " + LoadObject("/domains/sktest/marker").Call<string>("QueryTold") + "\\n"); break;
+            case "state": Write("STATE " + Present(w[1], me)!.Call<string>("QueryState") + "\\n"); break;
             case "appraise": Write(Present(w[1], me)!.Call<string>("Appraisal") + "\\n"); break;
             case "teach": Write("TAUGHT " + crafting.Call<string>("Teach", me, w[1]) + "\\n"); break;
             case "match": Write("MATCH [" + crafting.Call<string>("QueryMatch", w.Skip(1).ToList()) + "]\\n"); break;
@@ -115,6 +142,8 @@ def main():
     run.write("/crafting/gq_tables", TABLES)
     run.write("/recipes/gq_set", SET)
     run.write(D + "probe", PROBE)
+    run.write(D + "marker", MARKER)
+    run.write("/world/config", CONFIG)
     for name, src in FILES.items():
         run.write(D + name, src)
     try:
@@ -176,6 +205,20 @@ def main():
         check("and the other", w.command("craft test blade") + t.quiet(w, 8.0), "You make a", "blade", "using 3 bars and a hide")
         check("too little for a third", w.command("craft test blade"), "you still need 1 more bar")
         check("combine finds nothing even when they are known", w.command("combine bar and hide") + t.quiet(w, 6.0), "nothing comes of it")
+        # ---- a maker's mark ----
+        check("a craft its program gives no name to has no mark", w.command("look at helm"), "A helm.", absent=("Made by",))
+        w.command("gq begin")
+        w.command("gq give bar 3")
+        w.command("gq give rag 1")
+        w.command("gq give hide 2")
+        w.command("gq teach cut_hide")
+        w.command("drop all helm")
+        check("the marker is told", w.command("craft test helm") + t.quiet(w, 8.0) + w.command("gq told"), "You make a", "TOLD test_helm q", " by /secure/crafting")
+        check("a helm of the marked has a mark", w.command("look at helm"), "Made by Chief.")
+        check("appraise says so", w.command("gq appraise helm"), "Made by Chief.")
+        check("what stacks has none", w.command("craft cut hide") + t.quiet(w, 8.0) + w.command("look at offcut"), "You make", absent=("Made by",))
+        w.command("save")
+        check("and it is saved with the thing", w.command("gq state helm"), "p.maker=Chief")
         check("help says so", w.command("help combine"), "someone has to teach it")
     except BaseException:
         run.abort()

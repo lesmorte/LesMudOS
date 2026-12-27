@@ -1686,6 +1686,9 @@ public class CraftingDaemon : Thing
             return false;
         }
 
+        if (MarkFor(who, r, quality, count) is { Length: > 0 } mark)
+            foreach (var o in outputs) if (!o.Call<bool>("QueryStackable")) o.Call<bool>("SetProperty", "maker", mark);
+
         // 3. Hand the outputs over, give back an ingredient if the craftsman saved one, and save the character.
         foreach (var o in outputs) MovePortion(o, QuantityOf(o), who);
         var returnText = "";
@@ -1702,6 +1705,22 @@ public class CraftingDaemon : Thing
         overseer?.Call("Crafted", who, r.Id, station, true);
         ReportFirstMake(who, r);
         return true;
+    }
+
+    /// <summary>
+    /// The maker's mark for a finished piece of work: what the world's program (the setting CraftMarks) answers to CraftMark(who, recipe id, quality, how many), or "".
+    /// It is told of every one, marked or not. A name longer than 40 characters is no mark. Its errors never cost the craft.
+    /// </summary>
+    private string MarkFor(ObjectRef who, Recipe r, int quality, int count)
+    {
+        try
+        {
+            var path = LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")?.Call<string>("QueryCraftMarks") ?? "";
+            if (path == "" || !InTrustedTree(path)) return "";
+            var name = LoadObject(path).Call<string>("CraftMark", who, r.Id, quality, count) ?? "";
+            return name.Length <= 40 ? name : "";
+        }
+        catch (MudRuntimeException e) { Log($"crafting: recipe '{r.Id}': maker's mark: {FirstLine(e.Message)}"); return ""; }
     }
 
     /// <summary>
