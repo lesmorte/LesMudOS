@@ -428,8 +428,10 @@ public class FactionLedger : MudObject
             foreach (var row in enemies)
             {
                 var parts = row.Split('|');
-                if (parts.Length == 3 && int.TryParse(parts[1], out var amount) && amount > 0 && Find(parts[0]) is { } f)
-                    Change(who, name, f, parts[2] == "" ? amount : Repeated(name, parts[0], parts[2], amount), "for ridding them of " + (victim.Call<string>("QueryLabel") ?? "an enemy"), true, Floor(Hostile));
+                if (parts.Length != 3 || !int.TryParse(parts[1], out var amount) || amount < 1 || Find(parts[0]) is not { } f) continue;
+                if (parts[2] != "") amount = Repeated(name, parts[0], parts[2], amount);
+                // The hundredth wolf of the day is entered, and nobody makes a speech about it.
+                Change(who, name, f, amount, amount < Setting("QuietBelow", 10) ? "" : "for ridding them of " + (victim.Call<string>("QueryLabel") ?? "an enemy"), true, Floor(Hostile));
             }
         }
         Save();
