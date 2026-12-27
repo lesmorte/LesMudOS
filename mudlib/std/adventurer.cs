@@ -1188,12 +1188,12 @@ public abstract class Adventurer : QuestJournal
     private List<string> CallingIds() => new[] { archetype, advancedClass, subclass, prestigeClass }.Where(i => i != "").ToList();
 
     /// <summary>
-    /// Why this character's calling bars the piece (its WornBy and NotWornBy), in words, or null. Asking changes nothing; the shop
+    /// Why this character's calling bars the piece (its WornBy and NotWornBy), or their standing with a faction (its RequireStanding), in words, or null. Asking changes nothing; the shop
     /// asks it before taking gold, and wear asks it before anything else.
     /// </summary>
     public string? QueryCallingRefusal(ObjectRef item)
     {
-        if (unrestricted || item == null || !item.IsAlive || item.Call<bool>("QueryAllowsCalling", CallingIds())) return null;
+        if (unrestricted || item == null || !item.IsAlive || (item.Call<bool>("QueryAllowsCalling", CallingIds()) && item.Call<bool>("QueryAllowsStanding", Self))) return null;
         var verb = item.Call<string>("QuerySlot") == "weapon" ? "wield" : "wear";
         return $"You cannot {verb} {item.Call<string>("Short")}. {item.Call<string>("QueryCallingNote")}";
     }

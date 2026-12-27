@@ -204,6 +204,7 @@ public class Patrol : Npc
         if (away) return;
         away = true;
         walking = false;
+        ReportSlain(EligibleDamage(killer).Select(e => e.who).ToList());
         if (Environment() is { } room) TellRoom(room, FallLine.Replace("{name}", Cap(QueryLabel())) + "\n", Self);
         ClearEnemies();
         ResetCombat();

@@ -6,7 +6,7 @@
 /// unlocks read. A blueprint-only daemon.
 ///
 ///   * Requirement kinds, each one line of data on a trainer's offer: "level 5", "quest the-quiet-offering", "kills goblin 10",
-///     "kills_with arcane_bolt 5", "renown 100", "standing assembly 10" (accepted, always unmet until factions exist), "item
+///     "kills_with arcane_bolt 5", "renown 100", "standing FACTION 1000" or "standing FACTION friendly", "item
 ///     /domains/x/obj/key" (shown to the trainer; "item /domains/x/obj/key take" takes it on purchase). A new kind is one more case
 ///     in Evaluate. The level line comes from the cap rule and is always there.
 ///   * Train: a trainer from a trusted tree sells the next rank to the player whose own command is running. All checks are made here.
@@ -139,10 +139,12 @@ public class RankDaemon : Thing
             }
             case "standing":
             {
-                // Accepted in data so that an offer can be written now; never met until factions are built (docs/FACTIONS.md).
-                var need = Num(1);
-                if (a.Length != 2 || need < 0) break;
-                return new Verdict(false, $"Standing with the {Title(a[0])}: {need} (nobody keeps that account yet)", true);
+                if (a.Length != 2) break;
+                var state = "";
+                try { state = LoadObject("/secure/factions").Call<string>("RequirementState", who?.Call<string>("QueryName") ?? "", a[0], a[1]) ?? ""; }
+                catch (MudRuntimeException) { }
+                // A faction this world does not have is never met, and says so.
+                return state == "" ? new Verdict(false, $"Standing with the {Title(a[0])}: {a[1]} (nobody keeps that account)", true) : new Verdict(state[0] == '1', state.Substring(2), true);
             }
             case "item":
             {

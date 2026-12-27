@@ -243,6 +243,32 @@ public abstract class Living : Thing
     /// </summary>
     public virtual string? FightRefusal(ObjectRef attacker) => null;
 
+    // ---- Factions (docs/BUILDING.md, "Factions and standing") ----
+
+    /// <summary>The faction this one belongs to (the id of a file in /factions), or "". To talk to a member is to learn of the faction; to attack or kill one costs standing with it.</summary>
+    protected string Faction = "";
+    /// <summary>True for a member its own faction would not miss: a deserter, an extremist. Attacking and killing it costs nothing.</summary>
+    protected bool FactionOutcast;
+    private readonly List<string> factionEnemies = new();
+
+    /// <summary>
+    /// Killing this creature pleases a faction: everyone who shares in the death gains this much standing. key ("bounty.wolves") makes it worth less the more
+    /// often it is done in a day; "" is always worth the whole.
+    /// </summary>
+    protected void EnemyOf(string faction, int amount, string key = "") => factionEnemies.Add(faction + "|" + amount + "|" + key);
+
+    public string QueryFaction() => Faction;
+    public bool QueryFactionOutcast() => FactionOutcast;
+    public List<string> QueryFactionEnemies() => new(factionEnemies);
+
+    /// <summary>Tell the standing ledger who shared in this creature's death. Best effort: it never stops a death.</summary>
+    protected void ReportSlain(List<ObjectRef> by)
+    {
+        if (by.Count == 0 || (Faction == "" && factionEnemies.Count == 0)) return;
+        try { LoadObject("/secure/factions").Call("Slain", by); }
+        catch (MudRuntimeException) { }
+    }
+
     /// <summary>How this creature is named in combat messages: "a large rat", "Keith".</summary>
     public virtual string QueryLabel() => Short() ?? Name;
 
@@ -735,6 +761,7 @@ public abstract class Living : Thing
     {
         if (Dead) return;
         Dead = true;
+        ReportSlain(EligibleDamage(killer).Select(e => e.who).ToList());
         ResetCombat();
         Destruct();
     }
@@ -1377,6 +1404,10 @@ public abstract class Living : Thing
         try { enemy.Call("AddEnemy", Self); }
         finally { openingShot = false; surprising = false; }
         if (!fresh) return true;
+        // A character's own choice to attack a faction's own. One who only answers a blow has chosen nothing.
+        if (chosen && !drawn && IsPlayerCharacter() && enemy.Call<string>("QueryFaction") is { Length: > 0 })
+            try { LoadObject("/secure/factions").Call("Struck", enemy); }
+            catch (MudRuntimeException) { }
 
         var room = Environment()!;
         var unseen = room.Call<string>("QueryLightState") == "dark";

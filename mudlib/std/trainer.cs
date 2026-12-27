@@ -273,7 +273,7 @@ public class Trainer : Shopkeeper
                     var line = i == 0 ? "" : o.Requirements[i - 1];
                     if (!met && line != "" && rankLines.TryGetValue(line, out var said)) more.Append($"    {Name} says: \"{said}\"\n");
                 }
-                if (state.Count > 0 && state.Skip(1).Any(l => l.Contains("nobody keeps that account yet")))
+                if (state.Count > 0 && state.Skip(1).Any(l => l.Contains("nobody keeps that account")))
                     more.Append($"    {Name} says: \"There is no one to vouch for that yet. When there is, I will know.\"\n");
                 foreach (var l in more.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)) text.Append("      " + l + "\n");
             }

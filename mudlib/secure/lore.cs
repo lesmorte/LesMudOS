@@ -467,9 +467,13 @@ public class LoreDaemon : MudObject
         return row.Only.Count == 0 || row.Only.Any(p.Groups.Contains);
     }
 
-    private static bool AskerMeets(Row row, ObjectRef? asker)
+    private bool AskerMeets(Row row, ObjectRef? asker)
     {
-        if (row.Standing != "") return false; // as the ranks' standing lines: nobody keeps that account yet
+        if (row.Standing != "")
+        {
+            var words = row.Standing.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length != 2 || asker == null || !asker.IsAlive || !LoadObject("/secure/factions").Call<bool>("AtLeast", asker.Call<string>("QueryName") ?? "", words[0], words[1])) return false;
+        }
         if (row.AskQuest != "")
         {
             var text = row.AskQuest.Trim();
