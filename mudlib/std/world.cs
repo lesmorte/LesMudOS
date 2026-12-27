@@ -68,6 +68,13 @@ public class World : MudObject
     protected string WorkroomTemplate = DefaultWorkroomTemplate;
     private const string DefaultWorkroomTemplate = "/std/workroom_template.txt";
 
+    /// <summary>
+    /// The path of a program of the world (in a trusted tree) that is told of every piece of crafting as it is finished and may put its maker's mark on it: the crafting
+    /// daemon calls CraftMark(who, recipe id, quality, how many), and a name in answer is written on each thing made that does not stack ("Made by Ann."). "" = nobody
+    /// is told and nothing is marked. docs/BUILDING.md, "A maker's mark".
+    /// </summary>
+    protected string CraftMarks = "";
+
     // ---- Levels (docs/GAMES.md, "A world's own levels") ----
 
     /// <summary>Experience in all to reach levels 2 to 10 (nine numbers, rising), for a world that sets its own. Empty: the engine's table. Past level 10 the engine's power law through the level 10 number stays.</summary>
@@ -126,5 +133,6 @@ public class World : MudObject
     public string QueryHelpRanks() => HelpRanks;
     public string QueryHelpLight() => HelpLight;
     public Dictionary<string, string> QueryLegacyQuestGivers() => new(LegacyQuestGivers);
+    public string QueryCraftMarks() => CraftMarks;
     public string QueryWorkroomTemplate() => WorkroomTemplate == "" ? DefaultWorkroomTemplate : WorkroomTemplate;
 }

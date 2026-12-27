@@ -171,6 +171,8 @@ public class Item : Thing
 
     /// <summary>The property that holds the time a perishable item spoils.</summary>
     public const string SpoilsKey = "spoils";
+    /// <summary>The property that holds the name of whoever made it, for a thing with a maker's mark (docs/BUILDING.md, "A maker's mark").</summary>
+    public const string MakerKey = "maker";
     /// <summary>Properties that do not keep two stacks apart: when stacks merge, the earlier value is kept ("a stack spoils when its oldest piece does").</summary>
     private static readonly string[] MergeEarliest = { SpoilsKey };
     private readonly long madeAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -346,6 +348,9 @@ public class Item : Thing
     public string QueryQualityName() => QualityNames[quality];
 
     public int QueryQuantity() => quantity;
+
+    /// <summary>The name in its maker's mark, or "" for a thing with none.</summary>
+    public string QueryMaker() => properties.GetValueOrDefault(MakerKey) ?? "";
 
     public string? QueryProperty(string key) => properties.GetValueOrDefault(key);
 
@@ -662,7 +667,7 @@ public class Item : Thing
             "spoiled" => "It has spoiled.\n",
             _ => "",
         };
-        return base.Long() + fresh + (note == "" ? "" : note + "\n") + (tags == "" ? "" : tags + "\n") + (calling == "" ? "" : calling + "\n");
+        return base.Long() + fresh + (note == "" ? "" : note + "\n") + (tags == "" ? "" : tags + "\n") + (calling == "" ? "" : calling + "\n") + (QueryMaker() is { Length: > 0 } maker ? $"Made by {Esc(maker)}.\n" : "");
     }
 
     /// <summary>
@@ -677,8 +682,9 @@ public class Item : Thing
     /// <summary>The exact numbers, for Magical Lore and Appraise. Weapons and armor add their own lines.</summary>
     public virtual string Appraisal() => $"{Cap(Short() ?? Name)}. Worth {QueryValue()} gold{(quantity > 1 ? " each" : "")}." + (Magic != "" ? $" Magical property: {Magic}." : " It holds no magic.") + AppraisalQuality() + "\n";
 
-    /// <summary>" Quality: fine." for Appraisal, or "" for an ordinary Common item.</summary>
-    protected string AppraisalQuality() => (!Stackable && quality == Common ? "" : $" Quality: {QualityNames[quality]}.") + (QueryCallingNote() is { Length: > 0 } calling ? " " + calling : "");
+    /// <summary>" Quality: fine." for Appraisal, or "" for an ordinary Common item; then whoever its calling rule bars, and its maker's mark.</summary>
+    protected string AppraisalQuality() => (!Stackable && quality == Common ? "" : $" Quality: {QualityNames[quality]}.") + (QueryCallingNote() is { Length: > 0 } calling ? " " + calling : "") +
+        (QueryMaker() is { Length: > 0 } maker ? $" Made by {Esc(maker)}." : "");
 
     /// <summary>The equipment slot this item goes in ("weapon", "head", ...), or "" if it cannot be worn or wielded.</summary>
     public virtual string QuerySlot() => "";

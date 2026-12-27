@@ -64,6 +64,7 @@ public class WorldConfig : World
 | `HelpRanks`, `HelpLight` | "" | the world's paragraph of `help ranks` (where the trainers are) and line of `help light` (who sells light) |
 | `LegacyQuestGivers` | none | quests given before the quest journal existed (old saves only) |
 | `WorkroomTemplate` | `/std/workroom_template.txt` (neutral) | the text file a wizard's workroom is made from, once (`/std/player`; BUILDING.md, "Your workroom"): `$NAME$` the wizard's name, `$HOME$` their home, `$OUT$` the start room |
+| `CraftMarks` | "" (none) | the path of a program told of every finished craft, which may answer with a maker's mark for it (`/secure/crafting`; BUILDING.md, "A maker's mark") |
 | `XpTable`, `XpTableVersion`, `PreviousXpTable`, `XpRescaleText` | empty (the engine's table), 1, empty, a plain line | the experience needed for each level, and the one rescale of existing characters (below) |
 | `LevelHeal` | `"full"` | what reaching a level does to Vitality: `"full"` or `"next_half"` (below) |
 | `DiscoveryXpShare` | 0 (off) | experience for discoveries: the most one may pay, as a share of what the character's present level costs (below) |
