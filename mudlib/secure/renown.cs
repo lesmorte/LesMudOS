@@ -4,7 +4,8 @@
 /// Holds Renown, Infamy, earned titles and the chosen title, what each
 /// character has already been credited for, and what they have discovered.
 ///
-/// Only the event service may change a record. The one exception is a player
+/// Only the event service may change a record, and the standing ledger grant and
+/// withdraw the titles of the factions. The one other exception is a player
 /// choosing which earned title to show (TitleCommand), which works on the
 /// calling player's own record.
 /// </summary>
@@ -62,6 +63,12 @@ public class RenownLedger : MudObject
     {
         var caller = PreviousObject();
         return !Self.IsClone && caller != null && !caller.IsClone && caller.ProgramPath == Service;
+    }
+
+    private bool FromLedger()
+    {
+        var caller = PreviousObject();
+        return !Self.IsClone && caller != null && !caller.IsClone && caller.ProgramPath == "/secure/factions";
     }
 
     private static string Key(string name) => name.Trim().ToLowerInvariant();
@@ -135,10 +142,20 @@ public class RenownLedger : MudObject
     /// <summary>Grant a title outside the tier ladder (Pathfinder). True if it is new.</summary>
     public bool GrantTitle(string name, string title)
     {
-        if (!FromService()) return false;
+        if (!FromService() && !FromLedger()) return false;
         var added = AddTitle(Key(name), title);
         if (added) Save();
         return added;
+    }
+
+    /// <summary>Take back a title that a faction gave, and stop using it if it was the chosen one. The standing ledger only. True if they had it.</summary>
+    public bool RevokeTitle(string name, string title)
+    {
+        var key = Key(name);
+        if (!FromLedger() || !titles.TryGetValue(key, out var list) || !list.Remove(title)) return false;
+        if (activeTitle.GetValueOrDefault(key) == title) activeTitle.Remove(key);
+        Save();
+        return true;
     }
 
     /// <summary>Mark that a character has been credited for a key. True if this is the first time.</summary>
@@ -227,7 +244,7 @@ public class RenownLedger : MudObject
             var shown = QueryActiveTitle(key);
             return "Titles you have earned: " + string.Join(", ", earned) + "\n"
                    + (shown == "" ? "You are using no title.\n" : "You are using: " + shown + "\n")
-                   + "Use 'title <name>' to choose one, or 'title none'.\n";
+                   + "Use 'titles <name>' to choose one, or 'titles none'.\n";
         }
         if (args.Equals("none", StringComparison.OrdinalIgnoreCase))
         {

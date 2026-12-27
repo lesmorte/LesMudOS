@@ -22,7 +22,7 @@ public class Master : MudObject, IMaster
     public override void Create() => SetHeartBeat(true); // the workshop invariant, below
 
     // The engine's daemons, then the world's own list (docs/GAMES.md, "The world configuration").
-    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/resale", "/secure/crafting", "/secure/population", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
+    public IEnumerable<string> Preload() => new[] { WizList, LostProperty, "/secure/chronicle", "/secure/renown", "/secure/rumors", "/secure/events", "/secure/finds", "/secure/hidden", "/secure/resale", "/secure/factions", "/secure/crafting", "/secure/population", "/secure/comm", "/secure/channels", "/secure/roomids", "/secure/gmcp", Roster, Publish, Throttle, "/secure/world", "/std/void" }
         .Concat(LoadObject("/secure/world").Call<ObjectRef>("QueryConfig")!.Call<List<string>>("QueryPreload") ?? new List<string>());
 
     // Save files: player bodies own /players/*, the wizard registry owns its own file. Restricted code owns none, and a character in
@@ -37,9 +37,9 @@ public class Master : MudObject, IMaster
         if (caller.Domain != "") return false;
         if (path == WizList) return IsWizList(caller);
         if (path == LostProperty || path == LegacyVault) return !caller.IsClone && caller.ProgramPath == LostProperty;
-        // The history daemons (and the register of finds, the register of room numbers, the domains' data, the shops' second-hand shelves and the publication register)
+        // The history daemons (and the register of finds, the register of room numbers, the domains' data, the shops' second-hand shelves, the standing ledger and the publication register)
         // each own the save file of their own name.
-        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or "/secure/resale" or Publish) return !caller.IsClone && caller.ProgramPath == path;
+        if (path is "/secure/chronicle" or "/secure/renown" or "/secure/rumors" or "/secure/events" or "/secure/finds" or "/secure/hidden" or "/secure/roomids" or "/secure/domaindata" or "/secure/resale" or "/secure/factions" or Publish) return !caller.IsClone && caller.ProgramPath == path;
         return path.StartsWith("/players/") && IsPlayerBody(caller);
     }
 
@@ -50,6 +50,10 @@ public class Master : MudObject, IMaster
     // The channel daemon blueprint may list the directory where channels live, and nothing else.
     private static bool IsChannelDaemon(ObjectRef ob, string? path)
         => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/channels" && path == "/channels";
+
+    // The standing ledger blueprint may list the directory where factions live, and nothing else.
+    private static bool IsFactionLedger(ObjectRef ob, string? path)
+        => !ob.IsClone && ob.Domain == "" && ob.ProgramPath == "/secure/factions" && path == "/factions";
 
     // The crafting daemon blueprint may list the two trees where crafting data and recipes live, and nothing else.
     private static bool IsCraftingDaemon(ObjectRef ob, string? path)
@@ -98,7 +102,7 @@ public class Master : MudObject, IMaster
             case "throttle-setting": return !caller.IsClone && caller.Domain == "" && caller.ProgramPath == Throttle;
             case "save-names": return IsRoster(caller) && arg == "/players";
             case "get-dir":
-                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsLoreDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsPublisher(caller);
+                return IsPlayerBody(caller) || IsClassRegistry(caller, arg) || IsCraftingDaemon(caller, arg) || IsLoreDaemon(caller, arg) || IsCreditsDaemon(caller, arg) || IsChannelDaemon(caller, arg) || IsFactionLedger(caller, arg) || IsPublisher(caller);
             case "read-file": return IsPlayerBody(caller) || IsPublisher(caller);
             // The mudlib's type names (the MudlibTypeNames efun): the publication register only, leaving out the wizards' homes and the
             // one destination it checks, or nothing.
@@ -347,6 +351,7 @@ public class Master : MudObject, IMaster
         // The control rule's pure functions begin with Query, so they are read-only by name already; listed for clarity (the stateful Resolve is not, and refuses a restricted caller itself).
         ["/secure/control"] = new() { "QuerySaveChance", "QueryStrength", "QueryHalfSeconds", "QueryAuthority" },
         ["/secure/renown"] = new() { "TierIndex", "TierFor", "TierLine", "RenownText", "RecognitionLine" },
+        ["/secure/factions"] = new() { "Knows", "Points", "Tier", "TierName", "AtLeast", "RequirementText", "RequirementState", "RemarkLine", "StandingText", "ExactText", "LedgerText" }, // questions only: what changes a standing refuses sandbox code itself
         ["/secure/chronicle"] = new() { "YearLength", "DateFor", "DateText", "DateOfTimestamp", "DateCommand" },
         ["/secure/events"] = new() { "PreviewEss", "ClassName", "Describe" },
         ["/secure/ranks"] = new() { "PriceFor" },

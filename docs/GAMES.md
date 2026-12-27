@@ -12,7 +12,7 @@ The same relative paths as an assembled tree, so that a file has one path everyw
 | `mudlib/world/config.cs` | The world configuration (below). |
 | `mudlib/domains/...` | The world: rooms, people, creatures, items. |
 | `mudlib/classes`, `mudlib/skills` | Callings and classes, skills, spells and traits (`/std/pclass`, `/std/skill`, `/std/trait`). A world may have none: the login then skips the choice of a calling. |
-| `mudlib/factions`, `mudlib/events`, `mudlib/crafting`, `mudlib/recipes` | Optional game data the daemons read when it is there: factions, the event catalogue and place names of the Chronicle, crafting materials and numbers, recipes. |
+| `mudlib/factions`, `mudlib/events`, `mudlib/crafting`, `mudlib/recipes` | Optional game data the daemons read when it is there: factions (docs/BUILDING.md, "Factions and standing"), the event catalogue and place names of the Chronicle, crafting materials and numbers, recipes. |
 | `tests/` | The game's own suites. They sit beside the engine's in the assembled tree and import the engine's `smoke_test` (the test client) and `testlib` (helpers); its own lint imports the engine's `lint_area` and adds checks (`lint_area.main(extra=[...])`). |
 | `docs/`, `web/`, `clients/` | Anything else the game wants beside the engine's files: its documents, a website, a client package. |
 | `tools/assemble.sh` | Builds the tree (below). Hollowmere's is a good model. |

@@ -1,7 +1,7 @@
 /// <summary>
 /// Base of every faction of the world. A faction is data: the file lives in /factions, inherits this class and sets its
-/// fields in Create(); its id is set there too and matches the file name (docs/FACTIONS.md sections 2 and 13). The
-/// registry /secure/factions reads these files. Standings are kept there, not here.
+/// fields in Create(); its id is set there too and matches the file name (docs/BUILDING.md, "Factions and standing"). The
+/// ledger /secure/factions reads these files. Standings are kept there, not here.
 /// </summary>
 public abstract class Faction : MudObject
 {
@@ -11,6 +11,10 @@ public abstract class Faction : MudObject
     protected string FactionName = "";
     /// <summary>The name used in speech: "the Rangers".</summary>
     protected string ShortName = "";
+    /// <summary>True for a faction spoken of as many: "The Free Riders think", not "thinks".</summary>
+    protected bool Plural;
+    /// <summary>Its place in the list `standing` shows, lowest first; the same number goes by id.</summary>
+    protected int SortOrder = 100;
     /// <summary>The motto, without quotation marks: "Ever Vigilant".</summary>
     protected string Motto = "";
     /// <summary>Where the faction is based: "Watchfort Crossing".</summary>
@@ -39,6 +43,8 @@ public abstract class Faction : MudObject
     public string QueryId() => FactionId;
     public string QueryName() => FactionName;
     public string QueryShortName() => ShortName;
+    public bool QueryPlural() => Plural;
+    public int QuerySortOrder() => SortOrder;
     public string QueryMotto() => Motto;
     public string QueryHeadquarters() => Headquarters;
     public string QueryKind() => Kind;

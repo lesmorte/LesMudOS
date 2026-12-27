@@ -230,6 +230,21 @@ public abstract class Room : MudObject
         locks[direction] = new Lock { KeyId = keyId, Refusal = refusal };
     }
 
+    private readonly Dictionary<string, (string Faction, string Tier, string Refusal)> standingExits = new();
+
+    /// <summary>
+    /// An exit already in Exits that is listed for everyone, and that only those who stand at this tier ("trusted") or better with a faction may walk;
+    /// anyone else reads the refusal. The faction's own people pass (docs/BUILDING.md, "Factions and standing").
+    /// </summary>
+    protected void StandingExit(string direction, string faction, string tier, string refusal) => standingExits[direction] = (faction, tier, refusal);
+
+    private bool StandingAdmits(ObjectRef who, string direction)
+    {
+        if (!standingExits.TryGetValue(direction, out var way) || who.Call<string>("QueryFaction") == way.Faction) return true;
+        try { return who.Call<bool>("IsPlayerCharacter") && LoadObject("/secure/factions").Call<bool>("AtLeast", who.Call<string>("QueryName") ?? "", way.Faction, way.Tier); }
+        catch (MudRuntimeException) { return false; }
+    }
+
     /// <summary>
     /// A door on an exit that is already in Exits (call it after setting Exits[direction]). The room on the other side declares the matching
     /// door on its own exit back, with AddDoor too; the two halves share one state (the register /secure/doors keeps it), so opening it
@@ -620,7 +635,7 @@ public abstract class Room : MudObject
     public bool CanUseExit(ObjectRef who, string direction)
     {
         if (!Exits.ContainsKey(direction) && !(hidden.ContainsKey(direction) && Found(who, direction))) return false;
-        if (DoorShut(direction)) return false;
+        if (DoorShut(direction) || !StandingAdmits(who, direction)) return false;
         return !locks.TryGetValue(direction, out var door) || (door.KeyId != "" && Present(door.KeyId, who) != null);
     }
 
@@ -794,7 +809,7 @@ public abstract class Room : MudObject
         if (who.Call<int>("QueryMovementBarred") > 0) { TellObject(who, who.Call<string>("QueryMovementBarLine") + "\n"); return false; } // a binding effect holds it here
         if (!gates.ContainsKey(direction) && !CanUseExit(who, direction))
         {
-            TellObject(who, (doors.ContainsKey(direction) && DoorShut(direction) ? DoorRefusal(direction) : locks[direction].Refusal) + "\n");
+            TellObject(who, (doors.ContainsKey(direction) && DoorShut(direction) ? DoorRefusal(direction) : !StandingAdmits(who, direction) ? standingExits[direction].Refusal : locks[direction].Refusal) + "\n");
             return false;
         }
 

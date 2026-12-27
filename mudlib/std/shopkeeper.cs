@@ -20,6 +20,7 @@ public class Shopkeeper : Npc
         public int Price;
         public int Percent = 100;
         public int Quality = 1;
+        public string Tier = ""; // the standing with the shop's faction it is kept for, or ""
         public ObjectRef? Sample; // kept inside the shopkeeper, to answer to names and to describe the goods
     }
 
@@ -33,6 +34,13 @@ public class Shopkeeper : Npc
 
     /// <summary>Always on sale, at a quality (0 Poor to 5 Legendary). The price is for Common and is multiplied by the quality's multiplier.</summary>
     protected void AddStock(string path, int price, int quality) => Add(path, price, 100, quality);
+
+    /// <summary>Always on sale, to those who stand at this tier ("trusted") or better with the shopkeeper's Faction. Others see it listed, and for whom.</summary>
+    protected void AddStock(string path, int price, string tier)
+    {
+        Add(path, price, 100, 1);
+        stock[^1].Tier = tier ?? "";
+    }
 
     /// <summary>On sale only if a roll of percent succeeded when the shopkeeper was made or last restocked.</summary>
     protected void AddRareStock(string path, int price, int percent) => Add(path, price, percent, 1);
@@ -204,11 +212,11 @@ public class Shopkeeper : Npc
         shelfVersion = daemon.Call<int>("QueryVersion");
     }
 
-    /// <summary>What this customer pays for one of a shelf entry: its value, changed by their shop_pay_pct, and never less than they would be paid for it.</summary>
+    /// <summary>What this customer pays for one of a shelf entry: its value, changed by PayPct, and never less than they would be paid for it.</summary>
     private int UsedPrice(Used used, ObjectRef? buyer)
     {
         var value = used.Sample.Call<int>("QueryValue");
-        var price = Math.Round(value * Math.Max(0, ResaleFactor) * (1 + TradeMod(buyer, "shop_pay_pct") / 100), MidpointRounding.AwayFromZero);
+        var price = Math.Round(value * Math.Max(0, ResaleFactor) * (1 + PayPct(buyer) / 100), MidpointRounding.AwayFromZero);
         var offer = Math.Ceiling(value * Pays * (1 + TradeMod(buyer, "shop_sell_pct") / 100));
         return (int)Math.Clamp(Math.Max(price, offer), 1, int.MaxValue);
     }
@@ -243,11 +251,38 @@ public class Shopkeeper : Npc
     /// <summary>A customer's trait mod as a percentage, kept to -50 to 100: shop_pay_pct changes what they pay, shop_sell_pct what the shop pays them.</summary>
     private static double TradeMod(ObjectRef? who, string key) => who == null || !who.IsAlive ? 0 : Math.Clamp(who.Call<double>("QueryMod", key), -50, 100);
 
-    /// <summary>What this customer pays for one of an entry: its price, changed by their shop_pay_pct (-10 is a tenth cheaper), at least 1.</summary>
-    private static int UnitPrice(Stock entry, ObjectRef? buyer)
+    /// <summary>What a customer pays more or less, in percent: their trait mod, and what the shop's faction thinks of them. Kept to -50 to 100 together.</summary>
+    private double PayPct(ObjectRef? who)
+    {
+        var pct = TradeMod(who, "shop_pay_pct");
+        if (Faction == "" || who == null || !who.IsAlive) return pct;
+        try { pct += LoadObject("/secure/factions").Call<int>("QueryTradePercent", who.Call<string>("QueryName") ?? "", Faction); }
+        catch (MudRuntimeException) { }
+        return Math.Clamp(pct, -50, 100);
+    }
+
+    /// <summary>What the shopkeeper says to a character their faction is Hostile to.</summary>
+    protected string ShunLine = "I do not trade with you. You know why.";
+
+    /// <summary>A character the shop's faction is Hostile to is not served: says so and returns true.</summary>
+    private bool TurnsAway(ObjectRef? who)
+    {
+        if (Faction == "" || who == null) return false;
+        try { if (!LoadObject("/secure/factions").Call<bool>("QueryShunned", who.Call<string>("QueryName") ?? "", Faction)) return false; }
+        catch (MudRuntimeException) { return false; }
+        TellObject(who, Speech(ShunLine) + "\n");
+        return true;
+    }
+
+    /// <summary>"Trusted with the Anvil Company" for an entry kept for better friends than this customer, else "".</summary>
+    private string KeptFor(Stock entry, ObjectRef? who)
+        => entry.Tier == "" || (who != null && StandsAt(who, Faction, entry.Tier)) ? "" : LoadObject("/secure/factions").Call<string>("RequirementText", who?.Call<string>("QueryName") ?? "", Faction, entry.Tier) ?? "";
+
+    /// <summary>What this customer pays for one of an entry: its price, changed by PayPct (-10 is a tenth cheaper), at least 1.</summary>
+    private int UnitPrice(Stock entry, ObjectRef? buyer)
     {
         var price = ListPrice(entry);
-        var pct = TradeMod(buyer, "shop_pay_pct");
+        var pct = PayPct(buyer);
         return pct == 0 ? price : Math.Max(1, (int)Math.Round(price * (1 + pct / 100), MidpointRounding.AwayFromZero));
     }
     public override void OnReset()
@@ -321,7 +356,7 @@ public class Shopkeeper : Npc
     private bool CmdBrowse(string args)
     {
         if (ThisPlayer() is { } looker && !SellsTo(looker)) return false;
-        if (TooDark()) return true;
+        if (TooDark() || TurnsAway(ThisPlayer())) return true;
         SyncShelf();
         var header = $"{Name} has these for sale:";
         var text = new StringBuilder(header + "\n");
@@ -344,7 +379,7 @@ public class Shopkeeper : Npc
         }
 
         for (var i = 0; i < stock.Count; i++)
-            if (stock[i].Sample is { IsAlive: true } sample) Offer(i.ToString(), sample, 1, UnitPrice(stock[i], player), "");
+            if (stock[i].Sample is { IsAlive: true } sample) Offer(i.ToString(), sample, 1, UnitPrice(stock[i], player), KeptFor(stock[i], player));
         if (shelf.Count > 0) text.Append("Second-hand:\n");
         foreach (var used in shelf) Offer("used " + used.Id, used.Sample, used.Count, UsedPrice(used, player), "second-hand");
         // Through the picker: a number buys that thing, as "buy NAME" does. A customer it cannot be offered to (or a stock too long for it) gets the plain list.
@@ -359,7 +394,7 @@ public class Shopkeeper : Npc
     {
         var from = PreviousObject();
         if (from == null || from.IsClone || from.Domain != "" || from.ProgramPath != "/secure/picker" || player == null || player != ThisPlayer()) return false;
-        if (!SellsTo(player) || TooDark()) return false;
+        if (!SellsTo(player) || TooDark() || TurnsAway(player)) return false;
         SyncShelf();
         if (id != null && id.StartsWith("used "))
         {
@@ -378,7 +413,7 @@ public class Shopkeeper : Npc
     private bool CmdBuy(string args)
     {
         if (ThisPlayer() is { } customer && !SellsTo(customer)) return false;
-        if (TooDark()) return true;
+        if (TooDark() || TurnsAway(ThisPlayer())) return true;
         if (args == "" || !ParseAmount(args, out var count, out var all, out var noun) || all) { NotifyFail("Buy what?"); return false; }
         SyncShelf();
         var buyer = ThisPlayer();
@@ -398,6 +433,7 @@ public class Shopkeeper : Npc
     {
         var sample = entry.Sample!;
         if (count > 1 && !sample.Call<bool>("QueryStackable")) { Write("You can buy that only one at a time.\n"); return false; }
+        if (KeptFor(entry, buyer) is { Length: > 0 } friends) { Write($"{Name} shakes a head. That is kept for those who are {friends}.\n"); return false; }
         if (count > MaxPurchase) { Write($"{Name} cannot sell more than {MaxPurchase} at once.\n"); return false; }
         var total = (long)UnitPrice(entry, buyer) * count;
         if (!confirmed && AskAgain(buyer, sample, entry.Path, args)) return false;
@@ -502,7 +538,7 @@ public class Shopkeeper : Npc
     private bool CmdSell(string args)
     {
         if (ThisPlayer() is { } vendor && !SellsTo(vendor)) return false;
-        if (TooDark()) return true;
+        if (TooDark() || TurnsAway(ThisPlayer())) return true;
         var seller = ThisPlayer();
         if (args == "" || seller == null || !ParseAmount(args, out var count, out var all, out var noun)) { NotifyFail("Sell what?"); return false; }
         List<ObjectRef> found;
@@ -560,7 +596,7 @@ public class Shopkeeper : Npc
     private bool CmdValue(string args)
     {
         if (ThisPlayer() is { } valuer && !SellsTo(valuer)) return false;
-        if (TooDark()) return true;
+        if (TooDark() || TurnsAway(ThisPlayer())) return true;
         var asker = ThisPlayer();
         SyncShelf();
         var item = args == "" || asker == null ? null : Present(args, asker);

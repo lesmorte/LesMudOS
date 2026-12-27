@@ -64,6 +64,30 @@ public class Item : Thing
     /// <summary>The callings (ids) that may not wear or wield this piece. Combined with WornBy, both rules apply.</summary>
     protected List<string> NotWornBy = new();
 
+    private string standingFaction = "", standingTier = "";
+
+    /// <summary>
+    /// Only those who stand at this tier ("trusted") or better with a faction may wield, wear or use it (docs/BUILDING.md, "Factions and standing"). What is
+    /// already worn stays on if the standing falls, until it is taken off.
+    /// </summary>
+    protected void RequireStanding(string faction, string tier) { standingFaction = faction ?? ""; standingTier = tier ?? ""; }
+
+    /// <summary>Does this character stand well enough to use it? True for a thing that asks nothing.</summary>
+    public bool QueryAllowsStanding(ObjectRef who)
+    {
+        if (standingFaction == "") return true;
+        try { return who != null && who.IsAlive && LoadObject("/secure/factions").Call<bool>("AtLeast", who.Call<string>("QueryName") ?? "", standingFaction, standingTier); }
+        catch (MudRuntimeException) { return false; }
+    }
+
+    // "Trusted with the Anvil Company", as the one who is reading may be told it.
+    private string StandingWords()
+    {
+        if (standingFaction == "") return "";
+        try { return LoadObject("/secure/factions").Call<string>("RequirementText", ThisPlayer()?.Call<string>("QueryName") ?? "", standingFaction, standingTier) ?? ""; }
+        catch (MudRuntimeException) { return ""; }
+    }
+
     public List<string> QueryWornBy() => new(WornBy);
 
     public List<string> QueryNotWornBy() => new(NotWornBy);
@@ -89,6 +113,7 @@ public class Item : Thing
         var parts = new List<string>();
         if (WornBy.Count > 0) parts.Add($"Only {CallingWords(WornBy)} can {verb} it.");
         if (NotWornBy.Count > 0) parts.Add($"{CallingWords(NotWornBy)} cannot {verb} it.");
+        if (StandingWords() is { Length: > 0 } standing) parts.Add($"It is for those who are {standing}.");
         return string.Join(" ", parts);
     }
 
@@ -98,6 +123,7 @@ public class Item : Thing
         var parts = new List<string>();
         if (WornBy.Count > 0) parts.Add($"{CallingWords(WornBy)} only");
         if (NotWornBy.Count > 0) parts.Add($"not for {CallingWords(NotWornBy)}");
+        if (StandingWords() is { Length: > 0 } standing) parts.Add(standing);
         return string.Join("; ", parts);
     }
 
@@ -669,7 +695,8 @@ public class Item : Thing
     /// Why this thing cannot be eaten, drunk or applied with that verb, in a sentence, or "" to let the command decide (raw meat: "You would
     /// rather cook it first."). A spoiled thing is refused by every one of them.
     /// </summary>
-    public virtual string QueryUseRefusal(string verb) => QuerySpoiled() ? $"{Cap(Short() ?? Name)} has spoiled. You would not {verb} it now." : "";
+    public virtual string QueryUseRefusal(string verb) => QuerySpoiled() ? $"{Cap(Short() ?? Name)} has spoiled. You would not {verb} it now."
+        : ThisPlayer() is { } who && !QueryAllowsStanding(who) && who.Call<int>("QueryWizLevel") < 1 ? $"You cannot {verb} {Short()}. {QueryCallingNote()}" : "";
 
     /// <summary>Skills this item grants while it is equipped (ids in /skills). None by default; a builder overrides it.</summary>
     public virtual List<string> QueryGrantedSkills() => new();

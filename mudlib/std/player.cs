@@ -281,6 +281,9 @@ public class Player : Adventurer
         AddAction("all", CmdAllPlayers);
         AddAction("title", CmdTitle);
         AddAction("renown", a => { Write(LoadObject("/secure/renown").Call<string>("RenownText", Name) ?? ""); return true; });
+        AddAction("titles", a => { Write(LoadObject("/secure/renown").Call<string>("TitleCommand", a) ?? ""); return true; });
+        foreach (var verb in new[] { "standing", "reputation", "factions" })
+            AddAction(verb, a => { Write(LoadObject("/secure/factions").Call<string>("StandingText", Name, a) ?? ""); return true; });
         AddAction("date", CmdTime);
         AddAction("time", CmdTime); // the same as date
         AddAction("credit", CmdCredit);
@@ -339,6 +342,7 @@ public class Player : Adventurer
         EnterWorld(StartRoom);
         ClaimLostProperty();
         ReckonExperience();
+        LoadObject("/secure/factions").Call("Enter");
         LoadObject(Roster).Call("Note");
         SayToSeers($"{Name} enters the game.\n");
         if (invisible) Write("{yellow}You are invisible.{/} Type {cmd}vis{/} to be seen.\n");
@@ -613,6 +617,16 @@ public class Player : Adventurer
                   WorldConfig().Call<string>("QueryHelpLight"));
             return true;
         }
+        if (args.Trim().ToLowerInvariant() is "standing" or "standings" or "reputation" or "faction" or "factions" or "donate" or "donations" or "titles")
+        {
+            Write("Standing: what each power of the land thinks of you, from Hostile through Suspicious, Neutral, Friendly, Trusted, Honored and Exalted to Legendary.\n" +
+                  "  {cmd}standing{/} lists the ones you know of (some you have to meet first); {cmd}standing{/} NAME says a little more of one. {cmd}reputation{/} and {cmd}factions{/} are the same.\n" +
+                  "  Work done for a power raises it, and the same work many times in a day is worth less each time. A large favor to one may please its friends and annoy\n" +
+                  "  its rivals. Attacking its people lowers it. Some of its people keep the figures: {cmd}ask{/} NPC {cmd}about standing{/}; and some take gifts:\n" +
+                  "  {cmd}donate{/} N {cmd}gold to{/} NPC. A gift goes only so far in a day, and gold alone never makes you more than Friendly.\n" +
+                  "  Good standing brings better prices in its shops, goods kept for its friends, and titles: {cmd}titles{/} lists yours, {cmd}titles{/} NAME uses one, {cmd}titles none{/} none.\n");
+            return true;
+        }
         if (args.Trim().ToLowerInvariant() is "ranks" or "rank" or "train" or "training")
         {
             Write("Ranks: every skill and spell with a command word has ranks, I, II, III and on. A higher rank is stronger and costs a\n" +
@@ -690,6 +704,7 @@ public class Player : Adventurer
             "           {cmd}shout off{/} / {cmd}shout on{/} (stop or hear shouts), {cmd}ignore{/} [PLAYER], {cmd}unignore{/} PLAYER,\n" +
             "           {cmd}channels{/} (your channels), {cmd}channel{/} NAME {cmd}on{/}|{cmd}off{/}, {cmd}shout{/} NAME TEXT or NAME TEXT to speak on one\n" +
             "People:    {cmd}talk{/} (or {cmd}greet{/}) NPC, {cmd}ask{/} NPC {cmd}about{/} TOPIC, {cmd}read{/} THING,\n" +
+            "           {cmd}standing{/} (what the powers of the land think of you; {cmd}help standing{/}), {cmd}titles{/} (the titles you have earned),\n" +
             "           You can also ask where, who, what or how: {cmd}ask guard where is the inn{/}.\n" +
             "           {cmd}give{/} [N|all] THING {cmd}to{/} PLAYER, {cmd}search{/} [THING] (for hidden things; {cmd}help search{/})\n" +
             "Crafting:  {cmd}skin{/}, {cmd}bleed{/}, {cmd}butcher{/}, {cmd}harvest{/}, {cmd}craft{/}, {cmd}combine{/}, {cmd}recipes{/}, {cmd}recipe{/}, {cmd}proficiencies{/},\n" +

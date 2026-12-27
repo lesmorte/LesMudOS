@@ -209,6 +209,7 @@ public class Monster : Npc
             foreach (var (who, share) in DivideExperience(XpValue, killer, eligible)) who.Call("AddXp", share);
             foreach (var (who, _) in eligible) who.Call("NotifyKill", Self.ProgramPath);
             if (counted) CreditRankCounters(eligible.Select(e => e.who).ToList(), killer);
+            if (counted) ReportSlain(eligible.Select(e => e.who).ToList());
             var actor = eligible.Any(e => e.who == killer) ? killer! : eligible.OrderByDescending(e => e.damage).First().who;
             ReportDeath(actor, eligible.Select(e => e.who).ToList(), room);
         }

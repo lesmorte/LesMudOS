@@ -43,6 +43,96 @@ public class Npc : Living
         topicKeys.Add(keywords.ToLowerInvariant());
         topicLines.Add(line);
         topicQuests.Add(quests);
+        topicNeeds.Add(("", ""));
+    }
+
+    /// <summary>The same for a topic that exists only for those who stand at this tier ("friendly") or better with a faction. To anyone else it is a topic like any other they get no answer to.</summary>
+    protected void AddTopic(string keywords, string line, string faction, string tier)
+    {
+        AddTopic(keywords, line);
+        topicNeeds[^1] = (faction, tier);
+    }
+
+    private bool TopicOpen(int i, ObjectRef who) => topicNeeds[i].Faction == "" || StandsAt(who, topicNeeds[i].Faction, topicNeeds[i].Tier);
+
+    // ---- Factions (docs/BUILDING.md, "Factions and standing") ----
+
+    private const string StandingLedger = "/secure/factions";
+    private readonly List<(string Faction, string Tier)> topicNeeds = new(); // parallel to topicKeys
+
+    /// <summary>One of the faction's people who knows the figures: asked about standing, says the exact number and what the next tier needs.</summary>
+    protected bool StandingContact;
+    /// <summary>A keeper of ledgers: asked about standing, gives the number with every faction the asker has met, except hidden ones.</summary>
+    protected bool StandingClerk;
+    /// <summary>Takes gifts of gold for its faction: `donate N gold to NAME`.</summary>
+    protected bool TakesDonations;
+    /// <summary>What it says as it takes a gift.</summary>
+    protected string DonationThanks = "That is generous of you. It will be put to use.";
+    /// <summary>What it says when the faction can take no more from this character for now.</summary>
+    protected string DonationEnough = "You have done enough for one day. Keep your gold.";
+
+    private static readonly string[] StandingWords = { "standing", "my standing", "reputation", "my reputation", "favor", "favour", "rank" };
+    private readonly HashSet<string> remarked = new(); // who has had the faction's greeting this visit
+
+    /// <summary>Does the character stand at this tier ("friendly") or better with the faction?</summary>
+    protected bool StandsAt(ObjectRef who, string faction, string tier)
+    {
+        try { return LoadObject(StandingLedger).Call<bool>("AtLeast", who.Call<string>("QueryName") ?? "", faction, tier); }
+        catch (MudRuntimeException) { return false; }
+    }
+
+    /// <summary>The faction's greeting for this character, before anything else is said, once a visit. Return another line to say that, or "" for none.</summary>
+    protected virtual string FactionRemark(ObjectRef who, string line) => line;
+
+    // To speak with one of a faction's people is to know that there is such a faction.
+    private void MeetFaction(ObjectRef who)
+    {
+        if (Faction == "") return;
+        try { LoadObject(StandingLedger).Call("Discover", who, Faction); }
+        catch (MudRuntimeException) { }
+    }
+
+    private string Greeting(ObjectRef who)
+    {
+        var name = who.Call<string>("QueryName") ?? "";
+        if (Faction == "" || !remarked.Add(name)) return "";
+        try { return FactionRemark(who, LoadObject(StandingLedger).Call<string>("RemarkLine", name, Faction) ?? "") is { Length: > 0 } line ? Speech(line) + "\n" : ""; }
+        catch (MudRuntimeException) { return ""; }
+    }
+
+    private string? StandingAnswer(ObjectRef who, string topic)
+    {
+        if (!(StandingClerk || (StandingContact && Faction != "")) || Array.IndexOf(StandingWords, topic) < 0) return null;
+        try
+        {
+            var ledger = LoadObject(StandingLedger);
+            var name = who.Call<string>("QueryName") ?? "";
+            var line = StandingClerk ? ledger.Call<string>("LedgerText", name) : ledger.Call<string>("ExactText", name, Faction, "us");
+            return string.IsNullOrEmpty(line) ? null : Speech(line);
+        }
+        catch (MudRuntimeException) { return null; }
+    }
+
+    private bool CmdDonate(string args)
+    {
+        var who = ThisPlayer();
+        var words = (args ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        words.RemoveAll(w => w is "gold" or "coins" or "to" or "the");
+        if (who == null || words.Count < 2 || !int.TryParse(words[0], out var gold) || gold < 1) { NotifyFail("Usage: {cmd}donate{/} N {cmd}gold to{/} NPC"); return false; }
+        if (!Id(string.Join(" ", words.Skip(1)))) { NotifyFail("Donate to whom?"); return false; } // another here may answer to it
+        Spoken(who);
+        MeetFaction(who);
+        if (who.Call<int>("QueryGold") < gold) { Write("You do not have that much gold.\n"); return true; }
+        var ledger = LoadObject(StandingLedger);
+        var price = ledger.Call<int>("QueryDonationPrice", who.Call<string>("QueryName") ?? "", Faction);
+        if (price == 0) { Write(Speech(DonationEnough) + "\n"); return true; }
+        if (gold < price) { Write(Speech($"A gift that small would cost more to write down. {price} gold is the least I can enter.") + "\n"); return true; }
+        var taken = ledger.Call<int>("Donate", who, Faction, gold);
+        if (taken < 1) { if (taken == 0) Write(Speech(DonationEnough) + "\n"); return true; }
+        Write($"You give {Name} {taken} gold{(taken < gold ? ", which is all that is of use today" : "")}.\n");
+        Write(Speech(DonationThanks) + "\n");
+        who.Call("SaveAfterFind");
+        return true;
     }
 
     // ---- Quests (docs/specs/quest-journal.md) ----
@@ -142,6 +232,8 @@ public class Npc : Living
     {
         spokenAtMs = TimeMs();
         Spoken(who);
+        MeetFaction(who);
+        var greeting = Greeting(who);
         var line = TalkOverride(who);
         if (line == null && chat.Count > 0)
         {
@@ -152,7 +244,7 @@ public class Npc : Living
             else RecordQuest(who, chatQuests[index % chat.Count], "", line);
             chatIndex[key] = index + 1;
         }
-        return line == null ? $"{Name} has nothing to say to you." : Speech(line);
+        return greeting + (line == null ? $"{Name} has nothing to say to you." : Speech(line));
     }
 
     /// <summary>Does one of this NPC's topics have exactly this word among its keys?</summary>
@@ -167,12 +259,15 @@ public class Npc : Living
     {
         spokenAtMs = TimeMs();
         Spoken(who);
+        MeetFaction(who);
         topic = topic.ToLowerInvariant().Trim();
+        if (StandingAnswer(who, topic) is { } figures) return figures;
         // The best match wins, not the first: an exact key; else the longest key found in what was asked
         // ("oakenfell" before "oak"); else the first key that contains what was asked (three letters or more).
         var best = -1; var bestLength = 0; var loose = -1;
         for (var i = 0; i < topicKeys.Count; i++)
         {
+            if (!TopicOpen(i, who)) continue;
             foreach (var raw in topicKeys[i].Split(','))
             {
                 var key = raw.Trim();
@@ -303,6 +398,9 @@ public class Npc : Living
     protected override void Noticed(ObjectRef other)
     {
         if (emoteLines.Count > 0 && Interactive(other)) SetHeartBeat(true);
+        if (Faction == "" || !Interactive(other)) return;
+        remarked.Remove(other.Call<string>("QueryName") ?? ""); // a new visit
+        if (TakesDonations) AddAction("donate", CmdDonate);
     }
 
     protected override bool NeedsHeartBeat() => emoteLines.Count > 0 && PlayerPresent();

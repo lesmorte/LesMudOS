@@ -89,6 +89,9 @@ public abstract class QuestJournal : Living
         quests[id] = state;
         if (title != "") questTitles[id] = title;
         if (!ValidId(id) || state is < 0 or > 2) return;
+        if (state == 2 && before != 2 && MayWrite(caller) && !InWorkshop())
+            try { LoadObject("/secure/factions").Call("QuestDone", id); } // what the powers of the world make of it (docs/BUILDING.md, "Factions and standing")
+            catch (MudRuntimeException) { }
         try { Follow(caller, id, before, state, reward); }
         catch (MudRuntimeException) { } // the journal never stops a quest: the state above is already set
     }

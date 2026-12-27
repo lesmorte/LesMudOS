@@ -1283,7 +1283,7 @@ public class HubtownLore : LoreData
 | `.Answer(line)` | the plain answer, in the speaker's voice, without quotation marks (the person's speech wraps it) |
 | `.Where(line)`, `.Who(line)`, `.What(line)`, `.How(line)` | answers to the question words; without one the plain answer is used |
 | `.Heard(scope, line)` | the vaguer answer of those who have only heard of it: scope `"region"` (the rest of the region) or `Area("Name")`; optional, and a subject without one gets a shrug outside its reach |
-| `.Asker(standing:, quest:, level:)` | what the asker must have: `quest: "id 1"` (that quest at that state or more), `level: 5`. `standing:` names a faction and is, like the ranks' `standing` line, always unmet until factions exist |
+| `.Asker(standing:, quest:, level:)` | what the asker must have: `quest: "id 1"` (that quest at that state or more), `level: 5`. `standing: "FACTION TIER"` is that standing or better with a faction ("Factions and standing") |
 | `.Refuse(line)` | said to an asker who does not meet the needs (default: the shrug) |
 | `.Quest(ids)` | as `AddTopic`'s: the answer and the question go in the asker's quest journal |
 | `.Secret()` | the row is about a hidden place; the lint then keeps it to an area and checks its text |
@@ -1326,6 +1326,89 @@ One file per area; answers in the speaker's voice; `.Heard` lines vague; nothing
 - no two rows share a key with the same reach; every `Knows` and `DoesNotKnow` names a key or id of a row;
 - a row about a place behind a hidden exit or in a sealed area is an error unless `.Secret()`, and a secret row reaches no further than an area;
 - a warning for a row that no person in its areas would answer.
+
+## Factions and standing
+
+A faction is a power of the world that keeps an opinion of each character: one number (its *standing*), shown to the player as a word. The ledger `/secure/factions` keeps the numbers, by character, in its own save file; a game brings the factions and the numbers as data. A world with no `/factions` directory has none, and everything below does nothing there.
+
+| Tier | From | What the engine does with it |
+|---|---|---|
+| Hostile | -1,000 (the bottom) | the faction's shops refuse to trade |
+| Suspicious | -500 | shop prices +25% |
+| Neutral | 0 | nothing |
+| Friendly | 1,000 | shop prices -5% |
+| Trusted | 3,000 | -10% |
+| Honored | 6,000 | -15%; the faction's first title; event `faction.honored` |
+| Exalted | 10,000 | the second title; event `faction.exalted` |
+| Legendary | 20,000 | the third title; event `faction.legendary` |
+
+A character who has not met a faction is *Unknown* to it.
+
+### A faction
+
+One file in `/factions`, named by its id, that inherits `/std/faction` and sets its fields in `Create()`.
+
+```csharp
+// File: /factions/anvil.cs
+// @inherit /std/faction
+public class FactionAnvil : Faction
+{
+    public override void Create()
+    {
+        FactionId = "anvil";
+        FactionName = "The Anvil Company";
+        ShortName = "the Company";       // in speech: "The Company holds you at 240"
+        Motto = "Struck True";
+        WhereFound = "Met at the smithy.";
+        StartsKnown = true;              // false: listed only once the character has met it
+        Hidden = false;                  // true: named to nobody who has not met it, and left out of every keeper of ledgers' list
+        SortOrder = 1;                   // its place in the list; Plural = true for "the Riders think"
+        Relations = new Dictionary<string, int> { { "riders", 10 }, { "millers", -20 } };  // percent of a large gain that reaches them
+        Remarks = new[] { "", "You have nerve.", "We remember.", "", "Good to see you.", "Come in, friend.", "", "", "" };  // by tier, 0 (Unknown) to 8
+        TitleHonored = "Friend of the Anvil";
+        TitleExalted = "Hammer of the Anvil";
+        TitleLegendary = "Lord of the Anvil";
+    }
+}
+```
+
+`/factions/config` (a plain `MudObject`) holds the world's numbers as functions; each has a default, so give only what differs. `QueryTierMinHostile()` to `QueryTierMinLegendary()`; `QueryGoldPerPoint()` 10, `QueryDonationFullBand()` 50, `QueryDonationHalfBand()` 50, `QueryDonationCapPoints()` 2999; `QueryRepeatFullCount()` 3, `QueryRepeatHalfCount()` 3, `QueryRepeatFullPercent()` 100, `QueryRepeatHalfPercent()` 50, `QueryRepeatTailPercent()` 10, `QueryRepeatMinimum()` 1; `QuerySpilloverThreshold()` 50, `QuerySpilloverFloor()` 0; `QueryAttackPenalty()` -100, `QueryKillPenalty()` -500, `QueryAttackMemory()` 120 (seconds in which blows at the same creature are one attack); `QueryTradeSuspicious()` 25, `QueryTradeFriendly()` -5, `QueryTradeTrusted()` -10, `QueryTradeHonored()` -15; `QueryQuietBelow()` 10 (a change with no reason smaller than this is not told); `QueryStartBumpFaction()` and `QueryStartBumpAmount()`, given to each character once. `QueryQuestStanding()` is below.
+
+### Its people
+
+Fields of any living thing, NPC or monster:
+
+```csharp
+Faction = "anvil";            // to talk to them is to learn of the faction; attacking them costs 100, killing them 500 and at least down to Suspicious
+FactionOutcast = true;        // one of them that they would not miss: costs nothing
+EnemyOf("anvil", 15, "bounty.wolves");   // killing this one pleases a faction; with a key, less each time it is done in a day
+```
+
+An NPC with a `Faction` says the faction's remark for the character's tier before its first words of a visit; override `FactionRemark(who, line)` to say something else, or `""` for nothing. Three more fields: `StandingContact` (asked about "standing", tells the exact number with its own faction and what the next tier needs), `StandingClerk` (tells the number with every faction the asker has met, hidden ones left out), and `TakesDonations` (`donate N gold to NAME`; `DonationThanks` and `DonationEnough` are its lines). `AddTopic(keywords, line, "anvil", "trusted")` makes a topic that only answers those in good standing. `/std/reputation_ledger` is a book to put in a room that shows its reader their number: inherit it and set `FactionId`.
+
+### Giving and taking
+
+```csharp
+LoadObject("/secure/factions").Call("Adjust", player, "anvil", 25, "for the delivery", "job.delivery");
+```
+
+`Adjust(who, faction, amount, reason, key)`: the reason ends the line the player reads ("The Anvil Company thinks better of you for the delivery."). With a `key`, the same work counts in full three times a day, half three times, then a tenth; `""` is for what can be done only once. The day runs for 24 hours from the first time. A gain of 50 or more also reaches the factions in `Relations` that the character has met; this never pushes a standing below 0, and goes no further than one step. `AdjustOnly` is the same without that. Work in tens for a small favour, 25 to 50 for an errand, 100 to 200 for a quest, 500 for something they will tell of.
+
+Quests are data: `QueryQuestStanding()` in the config returns quest id to `"anvil 150 only;riders 50 only|for the errand"`: each faction and amount (`only`: no share to others), then, after `|`, the reason if one is wanted. It is paid once, when the quest is first finished, and at login to a character who had finished it before the row was written.
+
+All of these refuse sandbox code and objects outside the game's trees. Wizards neither win nor lose standing.
+
+### Asking for it
+
+- A thing: `RequireStanding("anvil", "trusted")` in `Create()`: nobody else can wield, wear or use it, and its description says so. What is worn stays on if the standing falls, until it is taken off.
+- A shop: a shopkeeper with a `Faction` has the prices in the table above. `AddStock(path, price, "trusted")` is listed for everyone, marked with whom it is for, and sold only to them. `ShunLine` is what the Hostile hear.
+- An exit: `StandingExit("north", "anvil", "friendly", "The door is for friends.")`, for an exit already in `Exits`.
+- A rank or a row of lore: `standing anvil trusted` as a requirement, `Asker(standing: "anvil trusted")`.
+- Anything else: `LoadObject("/secure/factions").Call<bool>("AtLeast", name, "anvil", "trusted")`; also `Points`, `Tier` (0 Unknown to 8 Legendary), `TierName`, `Knows`. `Discover(who, "anvil")` tells a character of a faction without a number.
+
+**Hidden factions.** The player's commands answer a faction not met as one that does not exist, a requirement does not name it, and a change to another faction neither moves nor reveals it. Do not name it in a refusal, a topic or a shop's line that anyone can read.
+
+Players use `standing` (also `reputation`, `factions`), `standing NAME`, `donate`, `titles` and `help standing`. `tests/faction_test.py` checks all of this with invented factions.
 
 ## Credits: who made it
 
@@ -1560,7 +1643,7 @@ On a skill: `NoDodge = true;` (the blow cannot be dodged; it can still miss), `O
         ElsewhereLine = "The third rank and beyond are taught in Oakenfell, at the Hall of Legends.";
 ```
 
-Requirement lines, all of which must hold (the level line is added from the cap rule): `quest QUEST-ID` (completed), `kills KIND N` (creatures of a kind slain: the beast-table kind, `Skin` or `Blood`, else `ChronicleKind`, else the file name), `kills_with SKILL-ID N` (killing blows struck with that skill), `renown N`, `standing FACTION N` (always unmet until factions exist), `item /path/of/item` (shown) or `item /path/of/item take` (handed over). Default prices are `RankDaemon.RankPrices` (II 40, III 150, IV 400, V 900); a price of -1 in `AddRankOffer` uses them. Several trainers may share a room: each answers only the callings it teaches.
+Requirement lines, all of which must hold (the level line is added from the cap rule): `quest QUEST-ID` (completed), `kills KIND N` (creatures of a kind slain: the beast-table kind, `Skin` or `Blood`, else `ChronicleKind`, else the file name), `kills_with SKILL-ID N` (killing blows struck with that skill), `renown N`, `standing FACTION N` or `standing FACTION TIER` ("Factions and standing"; never met for a faction the world does not have), `item /path/of/item` (shown) or `item /path/of/item take` (handed over). Default prices are `RankDaemon.RankPrices` (II 40, III 150, IV 400, V 900); a price of -1 in `AddRankOffer` uses them. Several trainers may share a room: each answers only the callings it teaches.
 
 **A class** is one file in `/classes` inheriting `/std/pclass`: tier, parent, `Require("level", "5")`, `ExpModifier`, `AttackRate`, `Skills`, `Traits`, `Weapons`, `ArmorTypes`, `Enabled`. Advanced classes are given with `player.Call<string>("ApplyClass", id)`. CLASS_SYSTEM.md section 12 has the full story.
 
